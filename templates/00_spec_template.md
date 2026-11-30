@@ -34,6 +34,8 @@ budget:                           # 쓰는 트랙의 항목만 있으면 된다.
   run_limits: {codex: 6}          # (공통) 실행 1회당 호출 상한 (키: 모델 별명 또는 벤더). 닿으면 슬롯의 after_quota → 벤더 대체 모델.
                                   #   한도가 바닥나면 상한과 상관없이 대체 모델로 넘어간다. 한도가 작은 벤더만 적는다
   seeds: 3                        # (트랙 A/D) 시도마다 run.sh를 AR_SEED=0..seeds-1로 돌려 평균과 표준오차를 낸다
+  seed_parallel: off              # (트랙 A/D) auto면 시드 0을 혼자 돌려 RAM과 GPU 메모리를 재고, 여유가 되면 남은 시드를
+                                  #   동시에 돌린다. 동시 실행이 죽은 시드는 혼자 다시 돌린다. build_cmd가 있으면 꺼진다
   bench_rounds: 3                 # (트랙 B) 수정 전과 수정 후를 번갈아 잴 횟수. 중앙값으로 비교한다
   call_timeout_min: null          # 모델 호출 한 번의 시간 제한(분). null이면 제한 없음
   run_timeout_min: null           # (트랙 A/B/D) 실험 스크립트 1회의 시간 상한(분). 넘기면 끊고 비정상 종료로 처리. null이면 상한 없음

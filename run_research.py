@@ -13,6 +13,7 @@ import signal
 import socket
 import statistics
 import subprocess
+import threading
 import time
 import traceback
 import urllib.error
@@ -191,6 +192,9 @@ def visible_locks():
 
 TIMEOUT = BUDGET.get("call_timeout_min")
 RUN_TIMEOUT = BUDGET.get("run_timeout_min")   # 실험 스크립트 1회의 시간 상한(분). 없으면 상한 없음
+# 시드 병렬(트랙 A/D): 시드 0을 혼자 돌리며 메모리를 재고, 여유가 되면 남은 시드를 동시에 돌린다.
+# build_cmd가 있거나 시간을 두 번 재는 실행에서는 끈다 (빌드가 겹치고, 동시 실행은 시간을 늘린다)
+SEED_PAR = BUDGET.get("seed_parallel") == "auto" and not CFG.get("build_cmd") and not SECOND_PASS
 LESSONS = RUN.parent / "lessons.md"           # 같은 프로젝트의 실행들이 함께 쓰는 교훈 파일. 사람이 고치거나 지워도 된다
 for a in ADAPT:
     print(f"[조정] {a}", flush=True)
@@ -418,9 +422,9 @@ def run_script(script, res, env):
         raise
 
 
-def run_once(script, res, seed=0):
+def run_once(script, res, seed=0, extra=None):
     # build_cmd → script 실행 한 번 (second_pass면 두 번 돌려 두 번째 시간만 쓴다). 반환: (종료 코드, 로그, 시간)
-    env = dict(ENV, AR_SEED=str(seed))
+    env = dict(ENV, AR_SEED=str(seed), **(extra or {}))
     b = sh(CFG["build_cmd"], check=False, env=env) if CFG.get("build_cmd") else None
     if b is not None and b.returncode:
         return b.returncode, f"[build_cmd 실패]\n{b.stdout}{b.stderr}", None
@@ -450,12 +454,13 @@ def score(res, wall, regime=None, final=False):
     return s
 
 
-def run_case(work, script, seed=0, by_case=False):
+def run_case(work, script, seed=0, by_case=False, done=None):
     # script를 실행해 work/result에 결과를 만들고 채점한다. 비정상 종료(crash)면 수리 후 다시 돈다.
     # by_case=True(트랙 A 본 실험)면 result 아래 경우별 폴더(<모델 id> 또는 <모델 id>@<regime>)를 하나씩 채점한다.
+    # done: 이미 돌려 둔 실행의 (종료 코드, 로그, 시간). 있으면 첫 실행을 건너뛰고 그 결과를 채점한다
     res = work / "result"
     for attempt in range(BUDGET["max_crash_repairs"] + 1):
-        rc, log, wall = run_once(script, res, seed)
+        rc, log, wall = done if done and attempt == 0 else run_once(script, res, seed)
         work.mkdir(parents=True, exist_ok=True)
         (work / "run.log").write_text(log)
         if rc == 0:
@@ -508,24 +513,81 @@ def summarize(per):
     return cases
 
 
+GPU_PROBE = """import time
+try:
+    import torch
+    while True:
+        print(torch.cuda.mem_get_info()[0], flush=True)
+        time.sleep(2)
+except Exception:
+    pass
+"""
+
+
+def free_ram():
+    return int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text()).group(1)) * 1024
+
+
+def seed0_measured(work, script, rest):
+    # 시드 0을 혼자 돌리면서 2초마다 남은 RAM과 GPU 메모리를 읽는다. 시드 0이 쓴 최대량의 1.3배씩
+    # 몇 개가 들어가는지로 남은 시드의 동시 실행 수를 정한다. 반환: (채점 결과, 동시 실행 수)
+    # ponytail: GPU는 torch가 보는 장치 0만 잰다. torch가 없거나 다른 장치를 쓰는 실험은 RAM만 보고 정하고,
+    #   동시 실행이 죽으면 attempt_a가 그 시드를 혼자 다시 돌린다. 장치별 측정이 필요해지면 probe를 늘린다
+    probe = subprocess.Popen([PY, "-c", GPU_PROBE], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=ENV)
+    line = probe.stdout.readline()               # 첫 값이 나오거나(시드 0 시작 전의 여유) torch가 없어 바로 끝난다
+    gpu, ram, stop = ([int(line)] if line.strip() else []), [free_ram()], threading.Event()
+
+    def watch_gpu():
+        for ln in probe.stdout:
+            gpu.append(int(ln))
+
+    def watch_ram():
+        while not stop.wait(2):
+            ram.append(free_ram())
+
+    ws = [threading.Thread(target=f, daemon=True) for f in (watch_gpu, watch_ram)]
+    for w in ws:
+        w.start()
+    try:
+        s = run_case(work / "seed_0", script, 0, by_case=True)
+    finally:
+        stop.set()
+        probe.kill()
+        for w in ws:
+            w.join()
+    k = min([rest, os.cpu_count() or 1] + [int(m[0] / (1.3 * (m[0] - min(m)))) for m in (ram, gpu) if m and m[0] > min(m)])
+    return s, max(k, 1)
+
+
 def attempt_a(work):
     # 트랙 A 시도 1회: run.sh를 시드(AR_SEED)마다 돌리고, 경우(모델 × regime)마다 제어기가 채점해
     # 시드 평균과 평균의 표준오차를 낸다. 모든 경우가 모든 시드에서 guard를 통과해야 채택한다
     script = work / "run.sh"
     if not script.exists():
         return {"status": "crash", "guard_pass": False, "cases": {}, "guard_reason": "run.sh 없음"}
-    per = {}
-    for sd in range(BUDGET["seeds"]):
-        s = run_case(work / f"seed_{sd}", script, sd, by_case=True)
+    per, n, k, runs = {}, BUDGET["seeds"], 1, {}
+    for sd in range(n):
+        if sd == 0 and SEED_PAR and n > 2:
+            s, k = seed0_measured(work, script, n - 1)
+        else:                                    # 동시에 돌려 둔 실행이 정상 종료했으면 채점만 하고, 죽었으면 혼자 다시 돌린다
+            s = run_case(work / f"seed_{sd}", script, sd, by_case=True, done=runs.get(sd) if runs.get(sd, (1,))[0] == 0 else None)
         if s["status"] == "crash":
             return {**s, "cases": {}}
         for name, sc in s["cases"].items():
             per.setdefault(name, []).append(sc)
+        if sd == 0 and k > 1:                    # 남은 시드를 k개씩 동시에 실행. 채점과 수리는 위에서 하나씩 한다
+            extra = {} if "OMP_NUM_THREADS" in ENV else {"OMP_NUM_THREADS": str(max(1, (os.cpu_count() or 1) // k))}
+            with ThreadPoolExecutor(k) as ex:
+                runs = dict(zip(range(1, n), ex.map(
+                    lambda x: run_once(script, work / f"seed_{x}" / "result", x, extra), range(1, n))))
+            print(f"[{RUN_ID}] 시드 1..{n - 1}을 {k}개씩 동시에 실행. 혼자 다시 돌릴 시드: "
+                  f"{[x for x, r in runs.items() if r[0]] or '없음'}", flush=True)
     cases = summarize(per)
     (work / "comparison.md").write_text(case_table(cases))   # 제어기가 채점한 이번 시도의 경우별 비교표
     gate = {k: v for k, v in cases.items() if not k.split("@")[0].endswith("_noisy")}   # 노이즈 확인 경우는 기록용
     out = {"status": "ok", "cases": cases, "guard_pass": all(v["guard_pass"] for v in gate.values()),
-           "guard_reason": next((f"{k}: {v['guard_reason']}" for k, v in gate.items() if not v["guard_pass"]), "")}
+           "guard_reason": next((f"{c}: {v['guard_reason']}" for c, v in gate.items() if not v["guard_pass"]), ""),
+           "seed_parallel": k, "seeds_rerun_alone": [x for x, r in runs.items() if r[0]]}   # 동시 실행한 시드의 시간은 혼자 돌 때보다 길다
     (work / "score.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
     return out
 
