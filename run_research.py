@@ -217,8 +217,9 @@ def say(msg):
     notify.send(msg)
 
 
-def ask(prompt):
-    # 확인 단계 입력. readline을 켜면 방향키·Home·End·Delete가 키 코드로 들어가지 않고 줄 편집으로 동작한다.
+def ask(prompt, allowed=None):
+    # 확인 단계 입력. allowed(소문자 선택지 목록)가 있으면 그 밖의 입력은 받지 않고 다시 묻는다.
+    # readline을 켜면 방향키·Home·End·Delete가 키 코드로 들어가지 않고 줄 편집으로 동작한다.
     # 그래도 키 코드(ESC로 시작: 방향키, Ctrl/Shift+방향키, PgUp/PgDn, F키, Alt+키 등)나 제어 문자가 남으면 다시 묻는다.
     try:
         import readline  # noqa: F401
@@ -237,6 +238,9 @@ def ask(prompt):
             if any(ord(c) < 32 or ord(c) == 127 or 0x80 <= ord(c) < 0xA0 for c in a):
                 print("방향키 같은 키 코드가 섞여 있어 받지 않았습니다. 다시 입력하세요. "
                       "(화면 스크롤은 Ctrl-b 다음 [, 나올 때는 q)", flush=True)
+                continue
+            if allowed is not None and a.lower() not in allowed:
+                print(f"'{a}'은(는) 이 질문의 선택지가 아닙니다. 잘못 입력한 것 같습니다. 다시 입력하세요.", flush=True)
                 continue
             return a
     finally:
@@ -924,7 +928,7 @@ def phase_known_c():
         return
     say(f"[{RUN_ID}] 트랙 C: 문헌 조사에서 계획서의 정리가 이미 알려진 결과로 나왔습니다.\n\n{body[:800]}\n\n"
         f"전문: {OUT / '01_recon.md'}\n계속하면 이 정리 대신 더 일반적이거나 강한 변형을 후보로 냅니다.")
-    if ask("Enter: 변형으로 계속 | q: 종료 > ").lower() == "q":
+    if ask("Enter: 변형으로 계속 | q: 종료 > ", ("", "y", "q")).lower() == "q":
         raise Stop("계획서의 정리가 이미 알려진 결과라 사용자가 종료", by_user=True)
 
 
@@ -1042,12 +1046,32 @@ def explain_scoring():
             f"코드 원문: {EVAL}/ ({', '.join(p.name for p in codes)})")
 
 
+def gate_input(a):
+    # 확인 단계에서 Enter, y, q가 아닌 입력을 안내 모델(explainer, 없으면 builder)에게 보여 주고 답을 그대로 출력한다.
+    # 수정 지시로 판정했을 때만 참. 실수나 질문이면 거짓이고, 부른 쪽이 같은 질문을 다시 한다
+    st = STAGES["phase3_pilot"]
+    out = OUT / "03_pilot" / f"gate_input_{time.strftime('%H%M%S')}.md"
+    try:
+        text = agent("gate_input", st.get("explainer") or st["builder"], prompt(
+            "phase3_gate_input.md", input=a, explained=read(OUT / "03_pilot" / "scoring_explained.md", "없음"),
+            pilot=read(OUT / "03_pilot" / "pilot_table.md")), out, "readonly", human=True)
+    except RuntimeError as e:
+        print(f"입력을 읽을 모델을 부르지 못했습니다 ({e}). 다시 입력하세요.", flush=True)
+        return False
+    m = re.match(r"\s*VERDICT:\s*(fix|question|mistake)\s*\n?(.*)", text, re.S)
+    print((m[2] if m else text).strip() + "\n", flush=True)
+    return bool(m) and m[1] == "fix"
+
+
 def phase_gate_pilot():
     while True:
         say(f"[{RUN_ID}] 파일럿 완료. 채점 방식 확인이 필요합니다.\n\n"
             f"{read(OUT / '03_pilot' / 'pilot_table.md')}\n"
             f"파일럿 판정 기준: {(CFG.get('falsification') or {}).get('pilot_check', '-')}\n\n{explain_scoring()}")
-        a = ask("Enter 또는 y: 잠그고 본 실험 | q: 종료 | 그 밖의 글: 평가 코드 수정 지시 > ")
+        while True:                                  # 그 밖의 글은 안내 모델이 읽고 실수, 질문, 수정 지시를 가린다
+            a = ask("Enter 또는 y: 잠그고 본 실험 | q: 종료 | 그 밖의 글: 평가 코드 수정 지시 > ")
+            if a.lower() in ("", "y", "q") or gate_input(a):
+                break
         if a.lower() in ("", "y"):
             lock_eval()
             git("add", "-A")                             # 파일럿 코드를 기준 커밋으로 (Phase 4의 reset·clean이 지우지 않게)
@@ -1360,7 +1384,7 @@ def phase_track_c():
     say(f"[{RUN_ID}] 트랙 C: 논리와 수치 반례는 통과했지만 통과하지 못한 항목이 있습니다.\n\n**판정**\n" + "\n".join(lines)
         + f"\n\n**정리** (증명 모델의 요약)\n{summary_of(proof) or proof[:800]}"
         + f"\n\n**반박** (반박 모델의 요약)\n{summary_of(ref) or ref[-800:]}\n\n전문: {last}/proof.md, refute.md")
-    if ask("Enter: Phase 5 감사 진행 | q: 폐기하고 종료 > ").lower() == "q":
+    if ask("Enter: Phase 5 감사 진행 | q: 폐기하고 종료 > ", ("", "y", "q")).lower() == "q":
         raise Stop("트랙 C 결과를 사용자가 폐기", by_user=True)
 
 
@@ -1561,7 +1585,7 @@ def phase_final():
     say(f"[{RUN_ID}] 완료\n{warn}보고서: {OUT / '06_report.md'}\n\n{(rep[:heads[1]] if len(heads) > 1 else rep[:3000]).strip()}"
         + (f"\n\n**저자에게 물어볼 것**\n{read(MAIN / 'questions_for_authors.md')[:1500].strip()}"
            if (MAIN / "questions_for_authors.md").exists() else "") + f"\n\n{cost_summary()}")
-    if ask(f"보고서를 확인했으면 원본({SRC})의 새 브랜치 {BRANCH}로 push할까요? [y/N] > ").lower() != "y":
+    if ask(f"보고서를 확인했으면 원본({SRC})의 새 브랜치 {BRANCH}로 push할까요? [y/N] > ", ("", "y", "n")).lower() != "y":
         raise Stop("push 보류. 나중에 --resume으로 다시 묻습니다", by_user=True)
     final = f"{BRANCH}-final"
     git("checkout", "-q", BRANCH)
