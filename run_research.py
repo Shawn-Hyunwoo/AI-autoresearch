@@ -1129,7 +1129,7 @@ def phase_track_ab(track):
 
     while T["iter"] < BUDGET["max_iterations"]:
         T["iter"] += 1
-        it = T["iter"]
+        it, t_start = T["iter"], time.time()
         save_state()
         work = MAIN / f"{track}_iter_{it:02d}"
         cur = slot(f"{track}_{role}", st[role])
@@ -1147,6 +1147,7 @@ def phase_track_ab(track):
             comparison_all=read(MAIN / "comparison_all.md", "아직 없음 (첫 시도)"),
             regimes=", ".join(sorted(p.name for p in (EVAL / "inputs").glob("*") if p.is_dir())) or "main"),
             work / "agent.md", mode="full", cwd=REPO, env=ENV)
+        t_model = time.time()
         if track in ("A", "D"):
             s = attempt_a(work)
             delta = None
@@ -1185,6 +1186,12 @@ def phase_track_ab(track):
             row(it, STATE["best_commit"][:9] if keep else "-", status, s, delta, summary)
         with open(notes, "a") as f:
             f.write(f"- {track} iter {it} [{status}] {summary}\n")
+        # 회차가 끝날 때마다 화면에: 판정과 시간, 사람용 요약(최대 5줄)
+        print(f"\n[{track} {it}/{BUDGET['max_iterations']}회차 끝남] "
+              f"{ {'keep': '채택', 'discard': '되돌림', 'crash': '비정상 종료'}[status]}"
+              f"{'' if keep else ' (' + (s.get('guard_reason') or '기준 미달')[:120] + ')'}, "
+              f"모델 {(t_model - t_start) / 60:.0f}분 + 실행·채점 {(time.time() - t_model) / 60:.0f}분\n"
+              + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]), end="", flush=True)
         if T["stale"] >= 2:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (B) 다른 계열 자문
             STATE["slots"][f"{track}_{role}"] = llm.escalate(cur)
             if track == "B" and st.get("unstuck_peer"):
