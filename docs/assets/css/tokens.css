@@ -1,0 +1,78 @@
+/* AI-autoresearch Blueprint & Control-Room Design Tokens */
+
+:root {
+  /* Light Blueprint Surface */
+  --bg: #F8FAFC;
+  --surface: #FFFFFF;
+  --surface-soft: #F1F5F9;
+  --surface-tint: #EFF6FF;
+  --rule: #E2E8F0;
+  --rule-strong: #CBD5E1;
+
+  /* Ink Hierarchy */
+  --ink: #0F172A;
+  --ink-secondary: #334155;
+  --ink-muted: #64748B;
+  --ink-faint: #94A3B8;
+
+  /* Brand Cobalt (aligned with workflow.png human gates & accent bar) */
+  --cobalt: #1D4ED8;
+  --cobalt-bright: #2563EB;
+  --cobalt-light: #3B82F6;
+  --cobalt-soft: #EFF6FF;
+  --cobalt-border: #BFDBFE;
+
+  /* Dark Control-Room Stage */
+  --stage-bg: #070B14;
+  --stage-surface: #0D1424;
+  --stage-surface-2: #121B2E;
+  --stage-border: #1E293B;
+  --stage-border-hi: #334155;
+  --stage-ink: #F1F5F9;
+  --stage-muted: #94A3B8;
+  --stage-faint: #64748B;
+
+  /* Semantic Verification Colors */
+  --pass: #059669;
+  --pass-bright: #34D399;
+  --pass-bg: #ECFDF5;
+  --pass-border: #A7F3D0;
+  --pass-dark: rgba(16, 185, 129, 0.14);
+
+  --fail: #DC2626;
+  --fail-bright: #F87171;
+  --fail-bg: #FEF2F2;
+  --fail-border: #FECACA;
+  --fail-dark: rgba(239, 68, 68, 0.14);
+
+  --warn: #D97706;
+  --warn-bright: #FBBF24;
+  --warn-bg: #FFFBEB;
+  --warn-border: #FDE68A;
+  --warn-dark: rgba(245, 158, 11, 0.15);
+
+  /* Vendor & Role Accents */
+  --v-claude: #F59E0B;
+  --v-agy: #38BDF8;
+  --v-codex: #34D399;
+  --v-writer: #A78BFA;
+  --v-critic: #2DD4BF;
+  --v-ctrl: #818CF8;
+  --v-human: #3B82F6;
+
+  /* Typography */
+  --font-display: 'Space Grotesk', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Radii */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-full: 999px;
+
+  /* Layout */
+  --max-w: 1240px;
+  --gutter: clamp(16px, 3vw, 32px);
+}

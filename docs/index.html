@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI-autoresearch: Multi-Vendor Autonomous Research Controller</title>
+  <meta name="description" content="Autonomous multi-agent research across Claude, Gemini (agy), and Codex with isolated clones, SHA-256 locked scoring, cross-vendor audits, and human approval checkpoints.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AI-autoresearch: Autonomous Research, Audited by Rival Models">
+  <meta property="og:description" content="Coordinate Claude, Gemini (agy), and Codex across 4 research tracks with isolated clones, SHA-256 locked evaluation, cross-vendor audits, and human checkpoints.">
+  <meta property="og:url" content="https://shawn-hyunwoo.github.io/AI-autoresearch/">
+  <meta property="og:image" content="https://shawn-hyunwoo.github.io/AI-autoresearch/workflow.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230B1120'/%3E%3Crect x='6' y='7' width='4' height='18' rx='2' fill='%233B82F6'/%3E%3Cpolygon points='20,8 26,16 20,24 14,16' fill='%2334D399'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/main.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="AI-autoresearch Home">
+        <span class="brand-bar" aria-hidden="true"></span>
+        <span class="brand-name">AI-autoresearch</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#workflow" data-i18n="nav_workflow">Workflow</a>
+        <a href="#tracks" data-i18n="nav_tracks">4 Tracks</a>
+        <a href="#safeguards" data-i18n="nav_safeguards">Safeguards</a>
+        <a href="#quickstart" data-i18n="nav_quickstart">Quick Start</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang-btn="ko" aria-pressed="false">KO</button>
+        </div>
+        <a class="btn-gh" href="https://github.com/Shawn-Hyunwoo/AI-autoresearch" target="_blank" rel="noopener noreferrer">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- HERO -->
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow-pill">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span data-i18n="hero_eyebrow">Multi-Vendor Autonomous Research | MIT License</span>
+          </div>
+          <h1 class="hero-title" data-i18n="hero_title">
+            Autonomous research,<br>audited by rival models.
+          </h1>
+          <p class="hero-desc" data-i18n="hero_desc">
+            Start with one research question. A Python controller coordinates Claude, Gemini (agy), and Codex through literature search, cross-vendor debate, isolated experiments or proofs, and independent audits, pausing at key human checkpoints.
+          </p>
+
+          <div class="clone-bar">
+            <code id="hero-clone-cmd">git clone https://github.com/Shawn-Hyunwoo/AI-autoresearch.git ~/autoresearch</code>
+            <button type="button" class="copy-btn" data-copy-target="hero-clone-cmd" data-i18n="copy_btn">Copy</button>
+          </div>
+
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#workflow" data-i18n="hero_cta_primary">Watch workflow demo</a>
+            <a class="btn btn-secondary" href="https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos" target="_blank" rel="noopener noreferrer" data-i18n="hero_cta_demos">Real demo runs</a>
+            <a class="btn btn-secondary" href="https://github.com/Shawn-Hyunwoo/AI-autoresearch" target="_blank" rel="noopener noreferrer" data-i18n="hero_cta_secondary">Repository</a>
+          </div>
+
+          <dl class="hero-metrics">
+            <div class="metric-item">
+              <dt data-i18n="stat_vendors_label">Supported CLIs</dt>
+              <dd class="mono">3 <span class="metric-sub" data-i18n="stat_vendors_sub">Claude, Gemini (agy), Codex</span></dd>
+            </div>
+            <div class="metric-item">
+              <dt data-i18n="stat_tracks_label">Research Tracks</dt>
+              <dd class="mono">4 <span class="metric-sub" data-i18n="stat_tracks_sub">A, B, C, D</span></dd>
+            </div>
+            <div class="metric-item">
+              <dt data-i18n="stat_gates_label">Human Checkpoints</dt>
+              <dd class="mono">2-4 <span class="metric-sub" data-i18n="stat_gates_sub">Usually 3 per run</span></dd>
+            </div>
+            <div class="metric-item">
+              <dt data-i18n="stat_audit_label">Audit Checks</dt>
+              <dd class="mono">10 <span class="metric-sub" data-i18n="stat_audit_sub">Cross-vendor</span></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-stage-card">
+          <div class="stage-chrome">
+            <div class="chrome-left">
+              <span class="live-chip"><span class="pulse-dot sm"></span><span data-i18n="hero_canvas_live">DEMO SIMULATION</span></span>
+            </div>
+            <span class="chrome-meta mono" id="hero-phase-badge">Phase 1: Survey</span>
+          </div>
+          <div class="hero-canvas-wrap">
+            <canvas id="hero-canvas" aria-label="Animated multi-vendor research orchestration diagram"></canvas>
+          </div>
+          <div class="hero-feed" id="hero-feed" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: INTERACTIVE AUTO-PLAY WORKFLOW THEATER -->
+    <section class="section workflow-section" id="workflow">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker mono" data-i18n="wf_kicker">01 / WORKFLOW DEMO</p>
+            <h2 class="section-title" data-i18n="wf_title">Follow one run from question to audited branch</h2>
+            <p class="section-sub" data-i18n="wf_sub">
+              Assign any 1 to 3 CLIs (Claude, Gemini agy, Codex) per stage. Critique, refutation, and audit roles are separated from the writer (or assigned to another model in single-vendor setups). Click any node to pause and inspect.
+            </p>
+          </div>
+        </div>
+
+        <div class="theater-toolbar">
+          <div class="track-tabs" role="tablist" aria-label="Research Track">
+            <button type="button" class="track-tab is-active" role="tab" aria-selected="true" data-track="A">
+              <span class="tab-code mono">A</span>
+              <span data-i18n="tab_a">Method &amp; Utility</span>
+            </button>
+            <button type="button" class="track-tab" role="tab" aria-selected="false" data-track="B">
+              <span class="tab-code mono">B</span>
+              <span data-i18n="tab_b">Code Optimization</span>
+            </button>
+            <button type="button" class="track-tab" role="tab" aria-selected="false" data-track="C">
+              <span class="tab-code mono">C</span>
+              <span data-i18n="tab_c">Theorem &amp; Refutation</span>
+            </button>
+            <button type="button" class="track-tab" role="tab" aria-selected="false" data-track="D">
+              <span class="tab-code mono">D</span>
+              <span data-i18n="tab_d">Paper Reproduction</span>
+            </button>
+          </div>
+
+          <div class="toolbar-right">
+            <div class="playback-controls">
+              <button type="button" class="ctrl-btn" id="wf-prev" aria-label="Previous step">&#8592;</button>
+              <button type="button" class="ctrl-btn ctrl-play" id="wf-play-toggle" aria-pressed="true">
+                <span id="wf-play-icon">&#10074;&#10074;</span>
+                <span id="wf-play-label" data-i18n="ctrl_pause">Pause</span>
+              </button>
+              <button type="button" class="ctrl-btn" id="wf-next" aria-label="Next step">&#8594;</button>
+              <button type="button" class="ctrl-btn mono" id="wf-speed" title="Playback speed">1x</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="scenario-banner">
+          <div class="banner-top">
+            <span class="banner-tag mono" id="scenario-tag">TRACK A / GENERAL EXAMPLE</span>
+            <span class="demo-pill mono" data-i18n="demo_pill">ILLUSTRATIVE DEMO</span>
+            <div class="example-picker" id="track-a-subswitch" aria-label="Track A Demo Examples">
+              <span class="example-lbl mono" data-i18n="example_label">Example:</span>
+              <div class="subscenario-switch">
+                <button type="button" class="sub-btn is-active" data-scenario-a="mc" data-i18n="sc_a_mc">General (Monte Carlo)</button>
+                <button type="button" class="sub-btn" data-scenario-a="quantum" data-i18n="sc_a_quantum">Quantum (+resources, noise)</button>
+              </div>
+            </div>
+          </div>
+          <p class="banner-question" id="scenario-question"></p>
+        </div>
+
+        <div class="theater-grid">
+          <!-- Left: Animated Pipeline Canvas -->
+          <div class="pipeline-panel">
+            <div class="panel-top">
+              <div class="legend-row">
+                <span class="legend-item"><i class="leg-diamond"></i><span data-i18n="leg_gate">Human Checkpoint</span></span>
+                <span class="legend-item"><i class="leg-box"></i><span data-i18n="leg_auto">Autonomous Stage</span></span>
+                <span class="legend-item"><i class="leg-dot dot-primary"></i><span data-i18n="leg_primary">Writer / Builder</span></span>
+                <span class="legend-item"><i class="leg-dot dot-rival"></i><span data-i18n="leg_rival">Critic / Auditor</span></span>
+                <span class="legend-item"><i class="leg-dot dot-ctrl"></i><span data-i18n="leg_ctrl">Controller</span></span>
+              </div>
+              <span class="step-counter mono" id="wf-step-counter">1 / 10</span>
+            </div>
+
+            <div class="wf-canvas-wrap">
+              <canvas id="wf-canvas" aria-label="Interactive 10-step workflow animation"></canvas>
+            </div>
+
+            <div class="scrubber-strip" id="wf-scrubber" role="navigation" aria-label="Workflow steps"></div>
+          </div>
+
+          <!-- Right: Synchronized Stage Inspector -->
+          <aside class="inspector-panel" aria-live="polite">
+            <div class="inspector-head">
+              <div class="inspector-badges">
+                <span class="step-pill mono" id="ins-step-id">Phase 0</span>
+                <span class="perm-badge" id="ins-perm">Human Checkpoint</span>
+              </div>
+              <h3 class="inspector-title" id="ins-title"></h3>
+              <div class="vendor-chips" id="ins-vendors"></div>
+            </div>
+
+            <p class="inspector-summary" id="ins-summary"></p>
+
+            <div class="inspector-rule">
+              <span class="rule-label mono" data-i18n="ins_safeguard_label">CONTROL GUARANTEE</span>
+              <p class="rule-text" id="ins-rule"></p>
+            </div>
+
+            <div class="artifact-box">
+              <div class="artifact-head">
+                <span class="artifact-path mono" id="ins-file">00_spec.md</span>
+                <span class="artifact-status mono" id="ins-status">READY</span>
+              </div>
+              <pre class="artifact-code mono" id="ins-code"></pre>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: FOUR TRACKS DEEP DIVE (DARK BAND) -->
+    <section class="section tracks-band" id="tracks">
+      <div class="container">
+        <div class="section-head section-head-dark">
+          <div>
+            <p class="section-kicker mono" data-i18n="tracks_kicker">02 / FOUR VERIFICATION CONTRACTS</p>
+            <h2 class="section-title" data-i18n="tracks_title">One track per run, tailored to what counts as proof</h2>
+            <p class="section-sub" data-i18n="tracks_sub">
+              Each track enforces its own measurement protocol inside the controller so agents cannot cherry-pick a lucky run. Charts below show illustrative demo simulations.
+            </p>
+          </div>
+        </div>
+
+        <div class="tracks-grid">
+          <article class="track-card" data-track-card="A">
+            <div class="track-card-head">
+              <span class="track-badge mono badge-a" data-i18n="badge_a">TRACK A</span>
+              <h3 data-i18n="tc_a_title">Method &amp; Utility</h3>
+            </div>
+            <p class="track-card-desc" data-i18n="tc_a_desc">
+              Benchmarks candidates against baselines across multiple seeds for mean and standard error, runs a rival-vendor check for missing controls before stopping, and re-scores kept models on an unseen final holdout set with zero LLM calls.
+            </p>
+            <div class="mini-canvas-wrap">
+              <canvas id="demo-canvas-a" aria-label="Track A multi-seed and final holdout animation"></canvas>
+            </div>
+            <div class="track-card-foot mono">
+              <span data-i18n="tc_a_tag1">Multi-seed mean &amp; SE</span>
+              <span data-i18n="tc_a_tag2">Unseen holdout check</span>
+              <button type="button" class="link-jump" data-jump-track="A" data-i18n="tc_jump">View in workflow &#8594;</button>
+            </div>
+          </article>
+
+          <article class="track-card" data-track-card="B">
+            <div class="track-card-head">
+              <span class="track-badge mono badge-b" data-i18n="badge_b">TRACK B</span>
+              <h3 data-i18n="tc_b_title">Code Optimization</h3>
+            </div>
+            <p class="track-card-desc" data-i18n="tc_b_desc">
+              Alternates baseline and candidate runs across rounds to cancel timing noise, enforces an accuracy guard, accepts simpler code when speed is preserved, and confirms directly against the original code at the end.
+            </p>
+            <div class="mini-canvas-wrap">
+              <canvas id="demo-canvas-b" aria-label="Track B alternating benchmark animation"></canvas>
+            </div>
+            <div class="track-card-foot mono">
+              <span data-i18n="tc_b_tag1">Alternating median</span>
+              <a class="link-real" href="https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos/compare/main...autoresearch/track-b-spmv" target="_blank" rel="noopener noreferrer" data-i18n="tc_b_real">Real demo diff &#8599;</a>
+              <button type="button" class="link-jump" data-jump-track="B" data-i18n="tc_jump">View in workflow &#8594;</button>
+            </div>
+          </article>
+
+          <article class="track-card" data-track-card="C">
+            <div class="track-card-head">
+              <span class="track-badge mono badge-c" data-i18n="badge_c">TRACK C</span>
+              <h3 data-i18n="tc_c_title">Theorem &amp; Refutation</h3>
+            </div>
+            <p class="track-card-desc" data-i18n="tc_c_desc">
+              A read-only prover writes a proof while a rival-vendor refuter hunts numerical counterexamples across four required probe categories and tests bound tightness as problem size doubles.
+            </p>
+            <div class="mini-canvas-wrap">
+              <canvas id="demo-canvas-c" aria-label="Track C four-category counterexample hunt animation"></canvas>
+            </div>
+            <div class="track-card-foot mono">
+              <span data-i18n="tc_c_tag1">4-category probes</span>
+              <span data-i18n="tc_c_tag2">Bound tightness check</span>
+              <button type="button" class="link-jump" data-jump-track="C" data-i18n="tc_jump">View in workflow &#8594;</button>
+            </div>
+          </article>
+
+          <article class="track-card" data-track-card="D">
+            <div class="track-card-head">
+              <span class="track-badge mono badge-d" data-i18n="badge_d">TRACK D</span>
+              <h3 data-i18n="tc_d_title">Paper Reproduction</h3>
+            </div>
+            <p class="track-card-desc" data-i18n="tc_d_desc">
+              Extracts verifiable claims from your local PDF, lets you pick which claims to test, judges trend and order of magnitude across seeds, and drafts targeted questions for authors on mismatches.
+            </p>
+            <div class="mini-canvas-wrap">
+              <canvas id="demo-canvas-d" aria-label="Track D paper claim verification animation"></canvas>
+            </div>
+            <div class="track-card-foot mono">
+              <span data-i18n="tc_d_tag1">Trend &amp; scale verdict</span>
+              <span data-i18n="tc_d_tag2">Author questions</span>
+              <button type="button" class="link-jump" data-jump-track="D" data-i18n="tc_jump">View in workflow &#8594;</button>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: FIVE SAFEGUARDS -->
+    <section class="section safeguards-section" id="safeguards">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker mono" data-i18n="sg_kicker">03 / ARCHITECTURAL SAFEGUARDS</p>
+            <h2 class="section-title" data-i18n="sg_title">Five rules that keep autonomous runs honest</h2>
+            <p class="section-sub" data-i18n="sg_sub">
+              Core guardrails are enforced directly by the Python controller and filesystem rather than relying on prompts alone, backed by post-hoc cross-vendor audits.
+            </p>
+          </div>
+        </div>
+
+        <div class="safeguards-grid">
+          <article class="sg-card sg-wide">
+            <div class="sg-num mono">01</div>
+            <h3 data-i18n="sg1_title">Isolated Clone &amp; External Ground Truth</h3>
+            <p data-i18n="sg1_desc">
+              Original branches are never touched. Each run executes in an external clone with remotes removed, while reference answers stay outside the clone in hidden/ and are passed only to scoring scripts.
+            </p>
+            <div class="sg-diagram">
+              <div class="iso-box iso-orig">
+                <span class="iso-lbl mono" data-i18n="sg1_orig">Original Repo (untouched)</span>
+                <span class="iso-sub mono">branch: main</span>
+              </div>
+              <div class="iso-arrow mono" data-i18n="sg1_arrow">isolated clone &#8594;</div>
+              <div class="iso-box iso-run">
+                <span class="iso-lbl mono">~/autoresearch_runs/&lt;proj&gt;/&lt;run_id&gt;/</span>
+                <div class="iso-inner">
+                  <span class="iso-chip chip-repo mono" data-i18n="sg1_chip_repo">repo/ (agent workspace)</span>
+                  <span class="iso-chip chip-hidden mono" data-i18n="sg1_chip_hidden">hidden/ (outside clone)</span>
+                  <span class="iso-chip chip-venv mono">venv/, state.json</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="sg-card">
+            <div class="sg-num mono">02</div>
+            <h3 data-i18n="sg2_title">Least-Privilege Tool Split</h3>
+            <p data-i18n="sg2_desc">
+              Survey, debate, audit, and report checking run strictly read-only. Only code-editing phases receive execution rights, limiting prompt injection from web pages or papers.
+            </p>
+            <div class="perm-matrix mono">
+              <div class="pm-row pm-ro">
+                <span class="pm-tag" data-i18n="sg2_ro_tag">READ-ONLY</span>
+                <span data-i18n="sg2_ro_list">Survey, Debate, Audit, Check</span>
+              </div>
+              <div class="pm-row pm-rw">
+                <span class="pm-tag" data-i18n="sg2_rw_tag">FULL EXEC</span>
+                <span data-i18n="sg2_rw_list">Pilot Build, Main Loop, Repair</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="sg-card">
+            <div class="sg-num mono">03</div>
+            <h3 data-i18n="sg3_title">Controller Scoring &amp; SHA-256 Lock</h3>
+            <p data-i18n="sg3_desc">
+              Agents write code; the controller executes and scores it. After pilot approval, evaluation/ files are locked read-only and SHA-256 verified before every score and final report.
+            </p>
+            <div class="hash-box mono">
+              <div class="hash-line"><span class="hl-k">metrics.py</span><span class="hl-v pass" data-i18n="sg3_ok">sha256 OK</span></div>
+              <div class="hash-line"><span class="hl-k">prepare.py</span><span class="hl-v pass" data-i18n="sg3_lock">read-only lock</span></div>
+              <div class="hash-line"><span class="hl-k" data-i18n="sg3_miss_k">on mismatch</span><span class="hl-v fail" data-i18n="sg3_miss_v">HALT RUN</span></div>
+            </div>
+          </article>
+
+          <article class="sg-card">
+            <div class="sg-num mono">04</div>
+            <h3 data-i18n="sg4_title">Cross-Vendor Critique &amp; Auto-Fallback</h3>
+            <p data-i18n="sg4_desc">
+              Auditors, refuters, and report checkers are enforced at startup to differ from the writer (or use another model in single-vendor setups). Two consecutive failures escalate to a stronger model, and quota limits trigger automatic fallback.
+            </p>
+            <div class="vendor-triangle mono">
+              <span class="vt-node vt-c">Claude</span>
+              <span class="vt-sep">&#8596;</span>
+              <span class="vt-node vt-g">Gemini (agy)</span>
+              <span class="vt-sep">&#8596;</span>
+              <span class="vt-node vt-x">Codex</span>
+            </div>
+          </article>
+
+          <article class="sg-card">
+            <div class="sg-num mono">05</div>
+            <h3 data-i18n="sg5_title">Unseen Final Check &amp; Cross-Run Lessons</h3>
+            <p data-i18n="sg5_desc">
+              Headline numbers come from a post-loop re-measurement with no LLM calls, preventing selection overfitting. Discarded ideas and audit findings are saved verbatim in lessons.md for the next run.
+            </p>
+            <div class="lessons-flow mono">
+              <span class="lf-pill" data-i18n="sg5_p1">Unseen final re-check</span>
+              <span class="lf-arrow">&#8594;</span>
+              <span class="lf-pill lf-ok" data-i18n="sg5_p2">Numeric cross-check</span>
+              <span class="lf-arrow">&#8594;</span>
+              <span class="lf-pill">lessons.md</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 4: QUICK START & TRANSPARENT STATUS -->
+    <section class="section quickstart-section" id="quickstart">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker mono" data-i18n="qs_kicker">04 / QUICK START</p>
+            <h2 class="section-title" data-i18n="qs_title">Three steps to launch your first run</h2>
+            <p class="section-sub" data-i18n="qs_sub">
+              Requires Python with PyYAML, git, tmux, and at least one logged-in CLI (Claude, Gemini agy, or Codex). Match model IDs in providers.yaml to your account before starting.
+            </p>
+          </div>
+        </div>
+
+        <div class="qs-steps">
+          <div class="qs-card">
+            <div class="qs-step-head">
+              <span class="qs-idx mono">STEP 01</span>
+              <h3 data-i18n="qs1_title">Clone &amp; link /research-spec</h3>
+            </div>
+            <div class="code-snippet">
+              <button type="button" class="copy-btn copy-btn-sm" data-copy-target="qs-cmd-1" data-i18n="copy_btn">Copy</button>
+              <pre class="mono" id="qs-cmd-1">git clone https://github.com/Shawn-Hyunwoo/AI-autoresearch.git ~/autoresearch
+mkdir -p ~/.claude/commands
+ln -s ~/autoresearch/commands/research-spec.md ~/.claude/commands/research-spec.md
+pip install pyyaml
+# Check model IDs in ~/autoresearch/providers.yaml</pre>
+            </div>
+          </div>
+
+          <div class="qs-card">
+            <div class="qs-step-head">
+              <span class="qs-idx mono">STEP 02</span>
+              <h3 data-i18n="qs2_title">Draft 00_spec.md</h3>
+            </div>
+            <div class="code-snippet">
+              <button type="button" class="copy-btn copy-btn-sm" data-copy-target="qs-cmd-2" data-i18n="copy_btn">Copy</button>
+              <pre class="mono" id="qs-cmd-2">cd /path/to/your-project
+claude
+# Inside Claude CLI (or edit templates/00_spec_template.md):
+/research-spec "Your research question here"</pre>
+            </div>
+          </div>
+
+          <div class="qs-card">
+            <div class="qs-step-head">
+              <span class="qs-idx mono">STEP 03</span>
+              <h3 data-i18n="qs3_title">Run in tmux &amp; resume anytime</h3>
+            </div>
+            <div class="code-snippet">
+              <button type="button" class="copy-btn copy-btn-sm" data-copy-target="qs-cmd-3" data-i18n="copy_btn">Copy</button>
+              <pre class="mono" id="qs-cmd-3">tmux new -s research
+python ~/autoresearch/run_research.py \
+  --spec ~/autoresearch_runs/&lt;project&gt;/&lt;run_id&gt;/00_spec.md
+# On disconnect or error, add --resume</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="gates-ref">
+          <div class="gates-ref-head">
+            <span class="leg-diamond"></span>
+            <h3 data-i18n="gates_ref_title">Where you step in (Human Checkpoints)</h3>
+          </div>
+          <div class="gates-table-wrap">
+            <table class="gates-table">
+              <thead>
+                <tr>
+                  <th data-i18n="gt_col_when">Checkpoint</th>
+                  <th data-i18n="gt_col_tracks">Tracks</th>
+                  <th data-i18n="gt_col_input">Your Input</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-i18n="gt_r1_when">Spec confirmation</td>
+                  <td class="mono">A, B, C, D</td>
+                  <td data-i18n="gt_r1_in">Confirm or edit 00_spec.md during /research-spec (or from template)</td>
+                </tr>
+                <tr>
+                  <td data-i18n="gt_r2_when">Paper claim selection</td>
+                  <td class="mono">D</td>
+                  <td data-i18n="gt_r2_in">Enter = reproduce all, C1,C3 = pick subset, q = stop</td>
+                </tr>
+                <tr>
+                  <td data-i18n="gt_r3_when">Pilot scoring approval &amp; lock</td>
+                  <td class="mono">A, B, D</td>
+                  <td data-i18n="gt_r3_in">Enter or y = lock &amp; continue, feedback/question = revise or clarify, q = stop</td>
+                </tr>
+                <tr>
+                  <td data-i18n="gt_r4_when">Known theorem or refuter disagreement (conditional)</td>
+                  <td class="mono">C</td>
+                  <td data-i18n="gt_r4_in">Enter = continue to stronger variant or audit, q = discard</td>
+                </tr>
+                <tr>
+                  <td data-i18n="gt_r5_when">Final branch &amp; push approval</td>
+                  <td class="mono">A, B, C, D</td>
+                  <td data-i18n="gt_r5_in">y = create branch autoresearch/&lt;run_id&gt; (auto-pushes only to private GitHub remotes)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="status-callout">
+          <strong class="mono" data-i18n="status_label">TRANSPARENCY NOTE</strong>
+          <p data-i18n="status_body">
+            AI-autoresearch is experimental and has been end-to-end tested mainly on small benchmark problems. Code-editing stages execute shell commands without per-command confirmation, so run it only on a dedicated server where that is acceptable. Because agents and the controller share one Linux account, hidden/ access is audited post-hoc rather than OS-sandboxed.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-bar sm" aria-hidden="true"></span>
+        <span class="mono">AI-autoresearch</span>
+        <span class="footer-sep">/</span>
+        <span data-i18n="footer_license">MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos" target="_blank" rel="noopener noreferrer" data-i18n="footer_demos">Demo Runs</a>
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch/blob/main/docs/design_ko.md" target="_blank" rel="noopener noreferrer" data-i18n="footer_design">Design Doc (KO)</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="assets/js/i18n.js"></script>
+  <script src="assets/js/scenarios.js"></script>
+  <script src="assets/js/workflow_canvas.js"></script>
+  <script src="assets/js/track_demos.js"></script>
+  <script src="assets/js/main.js"></script>
+</body>
+</html>
