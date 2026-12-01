@@ -27,7 +27,7 @@ evaluation_contract:              # (트랙 D) 주장마다 경향과 크기 수
 budget:                           # 쓰는 트랙의 항목만 있으면 된다. 다른 트랙 항목은 지워도 된다
   max_iterations: 15              # (트랙 A/B/D) 시도 횟수 상한. 트랙 D는 3이면 된다(첫 시도 + 맞지 않은 주장 다시 보기)
   max_crash_repairs: 3            # (공통) 비정상 종료 시 자동 수리 횟수
-  max_ideation_rounds: 1          # (공통, 생략하면 1) Phase 2 아이디어 토론의 최대 회차. 1이면 제안 한 번, 비평 한 번.
+  max_ideation_rounds: 2          # (공통, 생략하면 2) Phase 2 아이디어 토론의 최대 회차. 1이면 제안 한 번, 비평 한 번.
                                   #   N이면 보완 요청이 남지 않을 때까지 최대 N회 주고받고, N회차 비평은 채택·탈락만 낸다.
                                   #   호출은 많아야 N × 2 × (diverger 수)회
   max_debate_rounds: 3            # (트랙 C) 증명-반박 라운드
@@ -49,10 +49,10 @@ stages:                           # 단계별 모델 배정. 쓰는 트랙의 �
       - {provider: claude, model: fable, effort: high, role: lit_search}   # 트랙 A·C: 세 벤더가 따로 조사한 것을 합치고
                                                                         #   검증한다. 트랙 B: 혼자 조사한다
   phase2_ideation:
-    divergers:                    # 아이디어를 내는 모델. 같은 모델을 여러 줄 넣을 때는 lens: "통계물리 관점"처럼 관점을 붙인다
-      - {provider: claude, model: fable, effort: high}
-      - {provider: claude, model: opus, effort: xhigh}
-      - {provider: agy, model: neon, effort: high}
+    divergers:                    # 아이디어를 내는 모델. 같은 모델을 여러 줄 넣을 때는 lens로 관점을 나눈다
+      - {provider: claude, model: fable, effort: high, lens: "이론·수학 구조 관점"}
+      - {provider: claude, model: opus, effort: xhigh, lens: "고전 대비·반증 대조 관점"}
+      - {provider: agy, model: neon, effort: high, lens: "다른 분야 기법 이식 관점"}
     critics:                      # diverger마다 한 명씩 1:1로 짝지어 토론한다. 다른 벤더를 먼저 짝짓는다.
       - {provider: codex, model: astra, effort: high}  # critic이 채택·탈락을 정하므로 diverger보다 약하지 않게 둔다
       - {provider: agy, model: neon, effort: xhigh}

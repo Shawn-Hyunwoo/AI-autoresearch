@@ -20,7 +20,7 @@
    정리가 상한("오차는 많아야 B(n)" 꼴)이면, 크기 n을 두 배씩 키운 작은 크기 셋 이상에서 실제 값과 B(n)을 잰다. B(n) ÷ 실제 값이 크기에 따라 계속 커지면 tightness_ok를 false로, 일정하거나 줄면 true로 둔다. 상한이 아닌 정리면 true로 둔다. stdout 마지막 줄에 JSON 한 줄을 출력한다(by_category는 범주별로 시험한 입력 수):
    {"tested_cases": 0, "by_category": {"extreme": 0, "singular": 0, "equality": 0, "typical": 0}, "no_equality_reason": null, "counterexamples_found": 0, "worst_counterexample": null, "tightness_ok": true}
    제어기는 범주 하나라도 0이면(등호 근처는 이유를 적은 경우만 예외) 통과시키지 않는다. 지난 라운드에서 빠진 범주: {{prev_missing}}
-   본 실행은 제어기가 한다. 너는 범주마다 입력 한두 개만 넣어 돌려 마지막 JSON 줄이 나오는지만 확인한다.
+   본 실행은 제어기가 한다. 파일에는 본 탐색 전체가 담겨야 하며, 직접 확인할 때도 코드를 축소한 채 두지 말고 마지막 JSON 줄이 나오는지만 확인한다.
 
 마지막 JSON 줄 바로 앞에 `## 요약` 절을 둔다. 사람이 확인 단계에서 이 절만 읽는다. 논리, 가정의 범위, 비자명성, 경계의 tightness, 수치 반례마다 한 줄씩 결론과 이유를 쉬운 말로 쓴다. 파일 경로, 줄 번호, 수식 전개, LaTeX는 넣지 않고, 증명의 지난 판처럼 이 절 밖의 맥락을 끌어오지 않는다.
 

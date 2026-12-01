@@ -6,6 +6,7 @@ import bisect
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ import signal
 import socket
 import statistics
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -174,7 +176,9 @@ STATE["status"] = "RUNNING"
 
 
 def save_state():
-    STATE_PATH.write_text(json.dumps(STATE, ensure_ascii=False, indent=2))
+    tmp = STATE_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(STATE, ensure_ascii=False, indent=2))
+    os.replace(tmp, STATE_PATH)
 
 
 ENV = dict(os.environ, VIRTUAL_ENV=str(VENV), PATH=f"{VENV / 'bin'}:{os.environ['PATH']}", PYTHONDONTWRITEBYTECODE="1")
@@ -229,6 +233,12 @@ def ask(prompt, allowed=None):
     try:
         while True:
             try:
+                if sys.stdin.isatty():
+                    import termios
+                    termios.tcflush(sys.stdin, termios.TCIFLUSH)   # 대기 중 미리 친 입력으로 자동 승인되지 않게 버퍼를 비운다
+            except (ImportError, OSError):
+                pass
+            try:
                 a = input(prompt)
             except EOFError:
                 raise Stop("입력을 받을 수 없음(tmux 밖 실행). tmux에서 --resume으로 이어서 실행")
@@ -247,9 +257,31 @@ def ask(prompt, allowed=None):
         STATE["wait_sec"] = STATE.get("wait_sec", 0) + time.time() - t0   # 사람을 기다린 시간은 단계별 시간에서 뺀다
 
 
-def sh(cmd, cwd=REPO, check=True, env=None):
-    r = subprocess.run(cmd, cwd=cwd, env=env or ENV, capture_output=True, text=True, shell=isinstance(cmd, str),
-                       stdin=subprocess.DEVNULL)    # 확인 단계 입력(tmux)을 자식 프로세스가 가져가지 않게
+def _kill_proc(p, grp):
+    try:
+        os.killpg(p.pid, signal.SIGKILL) if grp else p.kill()
+    except ProcessLookupError:
+        pass
+
+
+def sh(cmd, cwd=REPO, check=True, env=None, timeout=None):
+    if timeout is None:
+        r = subprocess.run(cmd, cwd=cwd, env=env or ENV, capture_output=True, text=True, shell=isinstance(cmd, str),
+                           stdin=subprocess.DEVNULL)    # 확인 단계 입력(tmux)을 자식 프로세스가 가져가지 않게
+    else:
+        p = subprocess.Popen(cmd, cwd=cwd, env=env or ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             shell=isinstance(cmd, str), stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=timeout)
+            r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            _kill_proc(p, True)
+            out, err = p.communicate()
+            r = subprocess.CompletedProcess(cmd, 124, out, f"{err}\n[시간 상한 {timeout}초 초과로 끊음]")
+        except BaseException:
+            _kill_proc(p, True)
+            p.wait()
+            raise
     if check and r.returncode:
         raise RuntimeError(f"명령 실패 rc={r.returncode}: {cmd}\n{r.stderr[-2000:]}")
     return r
@@ -405,9 +437,9 @@ def lock_eval():
     save_state()
 
 
-def repair(work, cmd, log, n):
+def repair(work, cmd, log, n, env=None):
     agent("crash_repair", STAGES["crash_repair"], prompt("crash_repair.md", cmd=cmd, log=log[-6000:], work=work),
-          Path(work) / f"repair_{n:02d}.md", "full")
+          Path(work) / f"repair_{n:02d}.md", "full", env=env)
 
 
 def run_script(script, res, env):
@@ -419,10 +451,11 @@ def run_script(script, res, env):
         out = p.communicate(timeout=RUN_TIMEOUT * 60 if grp else None)[0]
         return p.returncode, out
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        _kill_proc(p, grp)
         return 124, p.communicate()[0] + f"\n[실험 1회 시간 상한 {RUN_TIMEOUT}분을 넘겨 끊음]"
     except BaseException:                       # Ctrl-C 등으로 제어기가 멈추면 실험도 함께 끝낸다
-        os.killpg(p.pid, signal.SIGKILL) if grp else p.kill()
+        _kill_proc(p, grp)
+        p.wait()
         raise
 
 
@@ -444,14 +477,15 @@ def run_once(script, res, seed=0, extra=None):
     return rc, log, wall
 
 
-def score(res, wall, regime=None, final=False):
+def score(res, wall, regime=None, final=False, verify=True):
     # metrics.py는 제어기만 돌리고, 이때만 숨긴 정답 경로를 넘긴다. regime은 prepare.py가 미리 만든 입력 변형의 이름
     # final=True면 최종 시험 정답으로 채점한다. 입력을 바꿔 끼운 동안이라 잠금 확인은 부르는 쪽이 앞뒤로 한다
     # ponytail: 에이전트와 같은 리눅스 사용자라 정답 폴더를 일부러 찾아 읽는 것까지는 막지 못한다 (막으려면 별도 사용자나 컨테이너)
-    if not final:
+    if not final and verify:
         verify_locks()
+    to = RUN_TIMEOUT * 60 if RUN_TIMEOUT else None
     r = sh([PY, str(EVAL / "metrics.py"), str(res)] + ([regime] if regime else []), check=False,
-           env=FINAL_ENV if final else SCORE_ENV)
+           env=FINAL_ENV if final else SCORE_ENV, timeout=to)
     s = last_json(r.stdout) or {"guard_pass": False, "primary_metric": None,
                                  "guard_reason": f"metrics.py 출력 없음: {r.stderr[-300:]}"}
     s.setdefault("wall_time_sec", wall)
@@ -474,19 +508,23 @@ def run_case(work, script, seed=0, by_case=False, done=None):
                     "guard_reason": log[-300:]}
         repair(work, f"AR_SEED={seed} bash {script} {res}", log, attempt + 1)
     if by_case:
-        cases = {c.name: score(c, wall, c.name if "D" in TRACKS else c.name.split("@", 1)[1] if "@" in c.name else None)
+        verify_locks()                                   # 시드당 한 번만 잠금 해시 확인 (경우별 중복 해싱 제거)
+        cases = {c.name: score(c, wall, c.name if "D" in TRACKS else c.name.split("@", 1)[1] if "@" in c.name else None,
+                               verify=False)
                  for c in sorted(p for p in res.iterdir() if p.is_dir())}
         s = {"status": "ok", "wall_time_sec": wall, "cases": cases or {"(경우 폴더 없음)": {
             "guard_pass": False, "primary_metric": None, "guard_reason": "result 아래에 경우별 폴더가 없음"}}}
     else:
         s = score(res, wall)
         s["status"] = "ok"
+    s["repaired"] = attempt > 0
     (work / "score.json").write_text(json.dumps(s, ensure_ascii=False, indent=2))
     return s
 
 
 def nums(rows, key="primary_metric"):
-    return [r[key] for r in rows if isinstance(r.get(key), (int, float)) and not isinstance(r.get(key), bool)]
+    return [r[key] for r in rows
+            if isinstance(r.get(key), (int, float)) and not isinstance(r.get(key), bool) and math.isfinite(r[key])]
 
 
 def case_table(cases):
@@ -522,45 +560,91 @@ try:
     import torch
     while True:
         print(torch.cuda.mem_get_info()[0], flush=True)
-        time.sleep(2)
+        time.sleep(0.5)
 except Exception:
     pass
 """
+
+_GPUS = None
+
+
+def detect_gpus():
+    # 사용 가능한 GPU 목록을 한 번만 확인한다. CUDA_VISIBLE_DEVICES가 있으면 그것을 따른다
+    global _GPUS
+    if _GPUS is not None:
+        return _GPUS
+    cvd = ENV.get("CUDA_VISIBLE_DEVICES")
+    if cvd is not None:
+        _GPUS = [x.strip() for x in cvd.split(",") if x.strip() and x.strip().lower() not in ("-1", "none")]
+        return _GPUS
+    r = sh([PY, "-c", "import torch; print(torch.cuda.device_count())"], check=False, timeout=10)
+    if r.returncode == 0 and r.stdout.strip().isdigit():
+        _GPUS = [str(i) for i in range(int(r.stdout.strip()))]
+        return _GPUS
+    r = sh(["nvidia-smi", "-L"], check=False, timeout=10) if shutil.which("nvidia-smi") else None
+    _GPUS = [str(i) for i in range(len(r.stdout.splitlines()))] if r and r.returncode == 0 else []
+    return _GPUS
+
+
+def _thread_env(k):
+    # 병렬 시드 실행 시 BLAS/OpenMP/PyTorch 스레드 과구독을 막는다
+    t = str(max(1, (os.cpu_count() or 1) // max(k, 1)))
+    keys = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS", "TORCH_NUM_THREADS")
+    return {key: t for key in keys if key not in ENV}
 
 
 def free_ram():
     return int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text()).group(1)) * 1024
 
 
-def seed0_measured(work, script, rest):
-    # 시드 0을 혼자 돌리면서 2초마다 남은 RAM과 GPU 메모리를 읽는다. 시드 0이 쓴 최대량의 1.3배씩
-    # 몇 개가 들어가는지로 남은 시드의 동시 실행 수를 정한다. 반환: (채점 결과, 동시 실행 수)
-    # ponytail: GPU는 torch가 보는 장치 0만 잰다. torch가 없거나 다른 장치를 쓰는 실험은 RAM만 보고 정하고,
-    #   동시 실행이 죽으면 attempt_a가 그 시드를 혼자 다시 돌린다. 장치별 측정이 필요해지면 probe를 늘린다
-    probe = subprocess.Popen([PY, "-c", GPU_PROBE], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=ENV)
-    line = probe.stdout.readline()               # 첫 값이 나오거나(시드 0 시작 전의 여유) torch가 없어 바로 끝난다
+def measure_parallel(fn, rest, gpus):
+    # 첫 시드를 혼자 돌리면서 0.5초마다 남은 RAM과 GPU 메모리를 읽고, 1.3배 여유 기준으로 남은 시드의 동시 실행 수(k)를 정한다.
+    # 멀티 GPU(N장)면 장치당 동시 실행 수 × N장으로 확장해 시드마다 GPU를 나누어 배정한다.
+    probe_env = dict(ENV, CUDA_VISIBLE_DEVICES=gpus[0]) if gpus else ENV
+    probe = subprocess.Popen([PY, "-c", GPU_PROBE], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=probe_env)
+    line = probe.stdout.readline()               # 첫 값이 나오거나(시작 전 여유) torch/GPU가 없어 바로 끝난다
     gpu, ram, stop = ([int(line)] if line.strip() else []), [free_ram()], threading.Event()
 
     def watch_gpu():
         for ln in probe.stdout:
-            gpu.append(int(ln))
+            if ln.strip().isdigit():
+                gpu.append(int(ln))
 
     def watch_ram():
-        while not stop.wait(2):
+        while not stop.wait(0.5):
             ram.append(free_ram())
 
     ws = [threading.Thread(target=f, daemon=True) for f in (watch_gpu, watch_ram)]
     for w in ws:
         w.start()
     try:
-        s = run_case(work / "seed_0", script, 0, by_case=True)
+        res = fn()
     finally:
         stop.set()
         probe.kill()
+        probe.wait()
         for w in ws:
             w.join()
-    k = min([rest, os.cpu_count() or 1] + [int(m[0] / (1.3 * (m[0] - min(m)))) for m in (ram, gpu) if m and m[0] > min(m)])
-    return s, max(k, 1)
+    bounds = [rest, os.cpu_count() or 1]
+    if ram and ram[0] > min(ram):
+        bounds.append(int(ram[0] / (1.3 * (ram[0] - min(ram)))))
+    if gpu and gpu[0] > min(gpu):
+        per_gpu = max(1, int(gpu[0] / (1.3 * (gpu[0] - min(gpu)))))
+        bounds.append(per_gpu * max(len(gpus), 1) if len(gpus) >= 2 else int(gpu[0] / (1.3 * (gpu[0] - min(gpu)))))
+    return res, max(min(bounds), 1)
+
+
+def run_parallel_seeds(script, tasks, k, gpus, extra=None):
+    # tasks: [(seed, res_dir), ...]. 멀티 GPU면 시드마다 GPU를 번갈아 배정한다
+    base_extra = {**_thread_env(k), **(extra or {})}
+
+    def one(item):
+        idx, (sd, res_dir) = item
+        ex = dict(base_extra, CUDA_VISIBLE_DEVICES=gpus[idx % len(gpus)]) if len(gpus) >= 2 else base_extra
+        return sd, run_once(script, res_dir, sd, ex)
+
+    with ThreadPoolExecutor(k) as pool:
+        return dict(pool.map(one, enumerate(tasks)))
 
 
 def attempt_a(work):
@@ -569,28 +653,42 @@ def attempt_a(work):
     script = work / "run.sh"
     if not script.exists():
         return {"status": "crash", "guard_pass": False, "cases": {}, "guard_reason": "run.sh 없음"}
-    per, n, k, runs = {}, BUDGET["seeds"], 1, {}
-    for sd in range(n):
-        if sd == 0 and SEED_PAR and n > 2:
-            s, k = seed0_measured(work, script, n - 1)
-        else:                                    # 동시에 돌려 둔 실행이 정상 종료했으면 채점만 하고, 죽었으면 혼자 다시 돌린다
-            s = run_case(work / f"seed_{sd}", script, sd, by_case=True, done=runs.get(sd) if runs.get(sd, (1,))[0] == 0 else None)
-        if s["status"] == "crash":
-            return {**s, "cases": {}}
-        for name, sc in s["cases"].items():
-            per.setdefault(name, []).append(sc)
-        if sd == 0 and k > 1:                    # 남은 시드를 k개씩 동시에 실행. 채점과 수리는 위에서 하나씩 한다
-            extra = {} if "OMP_NUM_THREADS" in ENV else {"OMP_NUM_THREADS": str(max(1, (os.cpu_count() or 1) // k))}
-            with ThreadPoolExecutor(k) as ex:
-                runs = dict(zip(range(1, n), ex.map(
-                    lambda x: run_once(script, work / f"seed_{x}" / "result", x, extra), range(1, n))))
-            print(f"[{RUN_ID}] 시드 1..{n - 1}을 {k}개씩 동시에 실행. 혼자 다시 돌릴 시드: "
-                  f"{[x for x, r in runs.items() if r[0]] or '없음'}", flush=True)
+    n, gpus = BUDGET["seeds"], detect_gpus() if SEED_PAR else []
+    for _ in range(BUDGET["max_crash_repairs"] + 1):
+        per, k, runs, restarted = {}, 1, {}, False
+        for sd in range(n):
+            if sd == 0 and SEED_PAR and n > 2:
+                s, k = measure_parallel(lambda: run_case(work / "seed_0", script, 0, by_case=True), n - 1, gpus)
+            else:                                # 동시에 돌려 둔 실행이 정상 종료했으면 채점만 하고, 죽었으면 혼자 다시 돌린다
+                s = run_case(work / f"seed_{sd}", script, sd, by_case=True, done=runs.get(sd) if runs.get(sd, (1,))[0] == 0 else None)
+            if s["status"] == "crash":
+                return {**s, "cases": {}}
+            if sd > 0 and s.get("repaired"):     # 뒤 시드에서 코드를 고쳤으면 앞 시드와 버전이 섞이지 않게 처음부터 다시 잰다
+                restarted = True
+                break
+            for name, sc in s["cases"].items():
+                per.setdefault(name, []).append(sc)
+            if sd == 0 and k > 1:                # 남은 시드를 k개씩 동시에 실행. 채점과 수리는 위에서 하나씩 한다
+                runs = run_parallel_seeds(script, [(x, work / f"seed_{x}" / "result") for x in range(1, n)], k, gpus)
+                g_note = f" (GPU {len(gpus)}장 분배)" if len(gpus) >= 2 else ""
+                print(f"[{RUN_ID}] 시드 1..{n - 1}을 {k}개씩 동시에 실행{g_note}. 혼자 다시 돌릴 시드: "
+                      f"{[x for x, r in runs.items() if r[0]] or '없음'}", flush=True)
+        if not restarted:
+            break
+    else:
+        return {"status": "crash", "guard_pass": False, "cases": {}, "guard_reason": "시드 간 반복 수리로 동일 코드 검증 실패"}
     cases = summarize(per)
     (work / "comparison.md").write_text(case_table(cases))   # 제어기가 채점한 이번 시도의 경우별 비교표
     gate = {k: v for k, v in cases.items() if not k.split("@")[0].endswith("_noisy")}   # 노이즈 확인 경우는 기록용
-    out = {"status": "ok", "cases": cases, "guard_pass": all(v["guard_pass"] for v in gate.values()),
-           "guard_reason": next((f"{c}: {v['guard_reason']}" for c, v in gate.items() if not v["guard_pass"]), ""),
+    if not cases:
+        gp, reason = False, "채점된 경우 없음"
+    elif gate:
+        gp = all(v["guard_pass"] for v in gate.values())
+        reason = next((f"{c}: {v['guard_reason']}" for c, v in gate.items() if not v["guard_pass"]), "")
+    else:                                        # _noisy만 있는 회차는 유효한 지표가 나와야 기록용으로 채택한다
+        gp = all(v["primary_metric"] is not None for v in cases.values())
+        reason = next((f"{c}: {v['guard_reason']}" for c, v in cases.items() if v["primary_metric"] is None), "")
+    out = {"status": "ok", "cases": cases, "guard_pass": gp, "guard_reason": reason,
            "seed_parallel": k, "seeds_rerun_alone": [x for x, r in runs.items() if r[0]]}   # 동시 실행한 시드의 시간은 혼자 돌 때보다 길다
     (work / "score.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
     return out
@@ -601,14 +699,16 @@ def bench_pair(work, commits, rounds):
     runs, order = {k: [] for k in commits}, list(commits)
     for r in range(rounds):
         for label in (order if r % 2 == 0 else order[::-1]):
-            git("checkout", "-q", "--detach", commits[label])
+            git("checkout", "-q", "-f", "--detach", commits[label])
+            git("clean", "-fd")
             d = work / f"round_{r + 1}_{label}"
             rc, log, wall = run_once(EVAL / "run_bench.sh", d / "result")
             sc = score(d / "result", wall) if rc == 0 else {
                 "guard_pass": False, "primary_metric": None, "guard_reason": f"측정 중 비정상 종료: {log[-200:]}"}
             (d / "score.json").write_text(json.dumps(sc, ensure_ascii=False, indent=2))
             runs[label].append(sc)
-    git("checkout", "-q", BRANCH)                       # 작업 브랜치는 마지막 커밋(트랙 B 시도면 후보)을 가리킨다
+    git("checkout", "-q", "-f", BRANCH)                 # 작업 브랜치는 마지막 커밋(트랙 B 시도면 후보)을 가리킨다
+    git("clean", "-fd")
     return runs
 
 
@@ -623,14 +723,18 @@ def attempt_b(work):
     net = sum(int(a) - int(d) for a, d, _ in (ln.split("\t", 2) for ln in
                                                git("diff", "--numstat", STATE["best_commit"], "HEAD").splitlines()) if a != "-")
     runs = bench_pair(work, {"cand": git("rev-parse", "HEAD"), "best": STATE["best_commit"]}, BUDGET["bench_rounds"])
-    cv, bv = nums(runs["cand"]), nums(runs["best"])
+    cv = nums([x for x in runs["cand"] if x.get("guard_pass")])
+    bv = nums([x for x in runs["best"] if x.get("guard_pass")])
     cm = statistics.median(cv) if cv else None
     bm = statistics.median(bv) if bv else None
-    out = {"status": "ok", "guard_pass": all(x.get("guard_pass") for x in runs["cand"]) and len(cv) == len(runs["cand"]),
-           "primary_metric": cm, "best_median": bm, "delta_pct": pct(cm, bm), "net_lines": net,
+    cand_ok = all(x.get("guard_pass") for x in runs["cand"]) and len(cv) == len(runs["cand"])
+    best_ok = all(x.get("guard_pass") for x in runs["best"]) and len(bv) == len(runs["best"])
+    out = {"status": "ok", "guard_pass": cand_ok and best_ok,
+           "primary_metric": cm, "best_median": bm, "delta_pct": pct(cm, bm) if best_ok else None, "net_lines": net,
            "spread": (max(cv) - min(cv)) / 2 if cv else None,
            "wall_time_sec": statistics.median(nums(runs["cand"], "wall_time_sec") or [0]),
-           "guard_reason": next((x.get("guard_reason", "") for x in runs["cand"] if not x.get("guard_pass")), "")}
+           "guard_reason": next((x.get("guard_reason", "") for x in runs["cand"] if not x.get("guard_pass")), "")
+           or ("" if best_ok else "기준(best) 커밋 측정 중 guard 실패")}
     (work / "score.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
     return out
 
@@ -696,40 +800,60 @@ def references():
     return "\n".join(out) or "없음"
 
 
+_CITE_CACHE = {}
+
+
 def check_citations(text):
-    # 글에 나온 arXiv 번호와 DOI를 arXiv API와 Crossref에서 직접 조회한다(모델 없이). 결과는 마크다운 표
+    # 글에 나온 arXiv 번호와 DOI를 arXiv API와 Crossref/DataCite에서 직접 조회한다(모델 없이). 결과는 마크다운 표
     ids = sorted({m for m in re.findall(r"(?<![\d.])(\d{4}\.\d{4,5})(?:v\d+)?(?!\.?\d)", text) if 1 <= int(m[2:4]) <= 12})
     dois = sorted({d.rstrip(".,;:)]}*_") for d in re.findall(r"\b10\.\d{4,9}/[^\s\"'<>|`]+", text)})
     head, rows = {"User-Agent": "AI-autoresearch citation check"}, []
     cell = lambda x: " ".join(str(x).split()).replace("|", "/")
-    for k in range(0, len(ids), 50):
-        chunk = ids[k:k + 50]
+
+    def arxiv_query(batch):
+        xml = urllib.request.urlopen(urllib.request.Request(
+            f"https://export.arxiv.org/api/query?id_list={','.join(batch)}&max_results={len(batch)}", headers=head),
+            timeout=30).read()
+        ns, found = {"a": "http://www.w3.org/2005/Atom"}, {}
+        entries = ET.fromstring(xml).findall("a:entry", ns)
+        if any(e.findtext("a:title", "", ns).strip() == "Error" for e in entries):
+            raise ValueError("arXiv 오류 응답")      # arXiv는 오류도 HTTP 200으로 돌려준다. '없음'으로 읽지 않는다
+        for e in entries:
+            m = re.search(r"abs/(.+?)(v\d+)?$", e.findtext("a:id", "", ns))
+            if m:
+                found[m[1]] = (cell(e.findtext("a:title", "", ns)), cell(e.findtext("a:author/a:name", "", ns)),
+                               e.findtext("a:published", "", ns)[:4])
+        return {x: (f"| arXiv:{x} | 있음 | {' | '.join(found[x])} |" if x in found else f"| arXiv:{x} | **없음** | | | |")
+                for x in batch}
+
+    uncached_ids = [x for x in ids if f"arxiv:{x}" not in _CITE_CACHE]
+    for k in range(0, len(uncached_ids), 50):
+        chunk = uncached_ids[k:k + 50]
         try:
-            xml = urllib.request.urlopen(urllib.request.Request(
-                f"https://export.arxiv.org/api/query?id_list={','.join(chunk)}&max_results={len(chunk)}", headers=head),
-                timeout=30).read()
-            ns, found = {"a": "http://www.w3.org/2005/Atom"}, {}
-            entries = ET.fromstring(xml).findall("a:entry", ns)
-            if any(e.findtext("a:title", "", ns).strip() == "Error" for e in entries):
-                raise ValueError("arXiv 오류 응답")      # arXiv는 오류도 HTTP 200으로 돌려준다. '없음'으로 읽지 않는다
-            for e in entries:
-                m = re.search(r"abs/(.+?)(v\d+)?$", e.findtext("a:id", "", ns))
-                if m:
-                    found[m[1]] = (cell(e.findtext("a:title", "", ns)), cell(e.findtext("a:author/a:name", "", ns)),
-                                   e.findtext("a:published", "", ns)[:4])
-            rows += [f"| arXiv:{x} | 있음 | {' | '.join(found[x])} |" if x in found else f"| arXiv:{x} | **없음** | | | |"
-                     for x in chunk]
+            for x, line in arxiv_query(chunk).items():
+                _CITE_CACHE[f"arxiv:{x}"] = line
         except Exception as e:
-            rows += [f"| arXiv:{x} | 조회 실패 ({e if isinstance(e, ValueError) else type(e).__name__}) | | | |"
-                     for x in chunk]
+            if isinstance(e, ValueError) and len(chunk) > 1:   # 한 건 오류로 나머지 49건까지 실패 처리되지 않게 개별 조회
+                for x in chunk:
+                    try:
+                        _CITE_CACHE[f"arxiv:{x}"] = arxiv_query([x])[x]
+                    except Exception as ex:
+                        _CITE_CACHE[f"arxiv:{x}"] = f"| arXiv:{x} | 조회 실패 ({ex if isinstance(ex, ValueError) else type(ex).__name__}) | | | |"
+            else:
+                for x in chunk:
+                    _CITE_CACHE[f"arxiv:{x}"] = f"| arXiv:{x} | 조회 실패 ({e if isinstance(e, ValueError) else type(e).__name__}) | | | |"
+    rows += [_CITE_CACHE[f"arxiv:{x}"] for x in ids]
+
     get = lambda url: json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=20).read())
-    for d in dois:
+
+    def fetch_doi(d):
         q = urllib.parse.quote(d)
         try:
             try:
                 m = get(f"https://api.crossref.org/works/{q}")["message"]
+                dp = (m.get("issued") or {}).get("date-parts") or []
                 t, a, y = (m.get("title") or [""])[0], (m.get("author") or [{}])[0].get("family", ""), \
-                    ((m.get("issued") or {}).get("date-parts") or [[""]])[0][0]
+                    (dp[0][0] if dp and dp[0] else "")
             except urllib.error.HTTPError as e:         # Crossref에 없으면 DataCite (arXiv가 붙이는 10.48550 DOI가 여기 있다)
                 if e.code != 404:
                     raise
@@ -737,11 +861,18 @@ def check_citations(text):
                 c = (m.get("creators") or [{}])[0]
                 t, a, y = (m.get("titles") or [{}])[0].get("title", ""), c.get("familyName") or c.get("name", ""), \
                     m.get("publicationYear", "")
-            rows.append(f"| doi:{d} | 있음 | {cell(t)} | {cell(a)} | {y} |")
+            return f"| doi:{d} | 있음 | {cell(t)} | {cell(a)} | {y} |"
         except urllib.error.HTTPError as e:
-            rows.append(f"| doi:{d} | {'**없음**' if e.code == 404 else f'조회 실패 ({e.code})'} | | | |")
+            return f"| doi:{d} | {'**없음**' if e.code == 404 else f'조회 실패 ({e.code})'} | | | |"
         except Exception as e:
-            rows.append(f"| doi:{d} | 조회 실패 ({type(e).__name__}) | | | |")
+            return f"| doi:{d} | 조회 실패 ({type(e).__name__}) | | | |"
+
+    uncached_dois = [d for d in dois if f"doi:{d}" not in _CITE_CACHE]
+    if uncached_dois:
+        with ThreadPoolExecutor(min(8, len(uncached_dois))) as ex:
+            for d, line in zip(uncached_dois, ex.map(fetch_doi, uncached_dois)):
+                _CITE_CACHE[f"doi:{d}"] = line
+    rows += [_CITE_CACHE[f"doi:{d}"] for d in dois]
     if not rows:
         return "글에 arXiv 번호나 DOI가 없음"
     return "| 인용 | 조회 결과 | 제목 | 첫 저자 | 연도 |\n|---|---|---|---|---|\n" + "\n".join(rows)
@@ -754,9 +885,9 @@ def phase_recon():
     finders = (st.get("searchers") or [{"provider": k, **v["search"]} for k, v in PROV["vendors"].items()
                                        if v.get("search") and k in USED]) if deep else []
     texts = parallel([(s, prompt(f"phase1_{s['role']}.md", spec=SPEC_TEXT, references=refs),
-                       OUT / "01_recon" / f"recon_{i:02d}.md", "readonly", True) for i, s in enumerate(plain, 1)]
+                       OUT / "01_recon" / f"recon_{i:02d}.md", "readonly", False) for i, s in enumerate(plain, 1)]
                      + [(s, prompt("phase1_search.md", n=i, track=",".join(TRACKS), spec=SPEC_TEXT, references=refs),
-                         OUT / "01_recon" / f"search_{i:02d}.md", "readonly", True) for i, s in enumerate(finders, 1)])
+                         OUT / "01_recon" / f"search_{i:02d}.md", "readonly", False) for i, s in enumerate(finders, 1)])
     parts = [f"# {s['role']} ({s['provider']}/{s['model']}/{s['effort']})\n\n{t}" for s, t in zip(plain, texts)]
     if deep:
         synth = next(s for s in st["slots"] if s["role"] == "lit_search")
@@ -766,7 +897,7 @@ def phase_recon():
         lit = agent("lit_search", synth, prompt("phase1_lit_synth.md", track=",".join(TRACKS), spec=SPEC_TEXT,
                                                 references=refs, who=who, reports=reports,
                                                 citations=check_citations(reports)),
-                    OUT / "01_recon" / "lit_synth.md", "readonly", human=True)
+                    OUT / "01_recon" / "lit_synth.md", "readonly", human=False)
         parts.append(f"# lit_search (교차 조사: {who} / 정리·검증: {synth['provider']}/{synth['model']}/{synth['effort']})"
                      f"\n\n{lit}\n\n## 인용 확인 (제어기가 arXiv와 Crossref에서 직접 조회)\n\n{check_citations(lit)}")
     (OUT / "01_recon.md").write_text("\n\n".join(parts))
@@ -860,7 +991,8 @@ def write_lessons():
     # 실행이 끝나면 버려진 것과 그 이유를 원문 그대로(요약하지 않고) 프로젝트 교훈 파일에 남긴다.
     # 이 실행의 절은 통째로 다시 쓰므로 --resume으로 여러 번 끝나도 한 번만 남는다
     sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")
-    lines = [f"- 토론에서 탈락 {c.get('id')}: {c.get('reason', '')}" for c in sel.get("dropped_candidates") or []]
+    lines = [f"- 토론에서 탈락 {c.get('id')}" + (f" ({c['title']})" if c.get("title") else "") + f": {c.get('reason', '')}"
+             for c in sel.get("dropped_candidates") or []]
     lines += [ln for ln in read(MAIN / "notes.md").splitlines() if re.search(r"\[(discard|crash)\]", ln)]
     lines += [f"- 최종 시험에서 guard 실패 {k}: {v.get('guard_reason', '')[:200]}"
               for k, v in json.loads(read(MAIN / "final_test.json") or "{}").items() if not v.get("guard_pass")]
@@ -875,10 +1007,20 @@ def write_lessons():
               if not x.startswith("재현됨")]
     if STATE["status"] == "STOPPED" and STATE["phase"] != "final":
         lines.append(f"- 멈춤 ({STATE['phase']}): {STATE.get('stop_reason', '')[:300]}")
+    rep = read(OUT / "06_report.md")
+    m = re.search(r"^##\s*1\.\s*결론\s*\n(.*?)(?=^##\s|\Z)", rep, re.S | re.M)
+    if m:                                                # 정상 실행으로 입증·반증된 결론도 다음 실행에 남긴다
+        concl = [ln.strip() for ln in m[1].splitlines() if ln.strip()][:6]
+        lines += [f"- 결론 요약: {ln[:250]}" for ln in concl]
     title = next((re.sub(r"^연구 (?:명세|계획서):\s*", "", ln[2:].strip()) for ln in SPEC_TEXT.splitlines() if ln.startswith("# ")), "")
-    block = f"## {RUN_ID} (트랙 {TRACKS[0]}, {STATE['status']})\n- 계획서: {title}\n" + "\n".join(lines or ["- 버려진 것 없음"])
-    old = re.sub(rf"^## {re.escape(RUN_ID)} .*?(?=^## |\Z)", "", read(LESSONS), flags=re.S | re.M).strip()
-    LESSONS.write_text((old + "\n\n" if old else "") + block + "\n")
+    block = f"## {RUN_ID} (트랙 {TRACKS[0]}, {STATE['status']})\n- 계획서: {title}\n" + "\n".join(lines or ["- 기록할 항목 없음"])
+    LESSONS.parent.mkdir(parents=True, exist_ok=True)
+    with open(LESSONS.with_suffix(".lock"), "a+") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        old = re.sub(rf"^## {re.escape(RUN_ID)} .*?(?=^## |\Z)", "", read(LESSONS), flags=re.S | re.M).strip()
+        tmp = LESSONS.with_suffix(".md.tmp")
+        tmp.write_text((old + "\n\n" if old else "") + block + "\n")
+        os.replace(tmp, LESSONS)
 
 
 def debate_turn(t, r, R, st, recon, d):
@@ -934,7 +1076,7 @@ def phase_known_c():
 
 def phase_ideation():
     st, recon, d = STAGES["phase2_ideation"], read(OUT / "01_recon.md"), OUT / "02_ideation"
-    R = int(BUDGET.get("max_ideation_rounds", 1))
+    R = int(BUDGET.get("max_ideation_rounds", 2))
     I = STATE.setdefault("ideation", {"round": 0, "threads": [
         {"n": i, "critic": j, "open": True, "verdicts": {}, "dsess": {"history": str(d / f"t{i:02d}_diverger.history.md")},
          "csess": {"history": str(d / f"t{i:02d}_critic.history.md")}}
@@ -963,11 +1105,12 @@ def phase_ideation():
 
 # ---- Phase 3: 평가 하네스 작성 → 자동 점검 → 파일럿 (트랙 A/B)
 def harness_check():
+    to = RUN_TIMEOUT * 60 if RUN_TIMEOUT else None
     for attempt in range(BUDGET["max_crash_repairs"] + 1):
         shutil.rmtree(HIDDEN, ignore_errors=True)       # 정답은 매번 prepare.py로 새로 만든다
         HIDDEN.mkdir(parents=True)
-        r1 = sh([PY, str(EVAL / "prepare.py")], cwd=EVAL, check=False, env=SCORE_ENV)
-        r2 = sh([PY, str(EVAL / "test_gate.py")], cwd=EVAL, check=False, env=SCORE_ENV) if r1.returncode == 0 else r1
+        r1 = sh([PY, str(EVAL / "prepare.py")], cwd=EVAL, check=False, env=SCORE_ENV, timeout=to)
+        r2 = sh([PY, str(EVAL / "test_gate.py")], cwd=EVAL, check=False, env=SCORE_ENV, timeout=to) if r1.returncode == 0 else r1
         log = f"[prepare.py rc={r1.returncode}]\n{r1.stdout}{r1.stderr}\n[test_gate.py rc={r2.returncode}]\n{r2.stdout}{r2.stderr}"
         miss = []
         if "A" in TRACKS and r2.returncode == 0:        # 트랙 A는 regime마다 최종 시험 입력과 정답도 있어야 한다
@@ -981,7 +1124,7 @@ def harness_check():
         if r1.returncode == 0 and r2.returncode == 0 and not miss:
             return
         if attempt < BUDGET["max_crash_repairs"]:
-            repair(OUT / "03_pilot", f"cd {EVAL} && python prepare.py && python test_gate.py", log, attempt + 1)
+            repair(OUT / "03_pilot", f"cd {EVAL} && python prepare.py && python test_gate.py", log, attempt + 1, env=BUILD_ENV)
     raise RuntimeError("prepare.py 또는 test_gate.py 3단계 점검을 통과하지 못함")
 
 
@@ -995,7 +1138,19 @@ def pilot_runs():
             cases = {p.name: p / "run.sh" for p in sorted(pilot.iterdir()) if (p / "run.sh").exists()}
         else:  # ponytail: 트랙 B 파일럿은 현재 코드 측정만. 최적화 후보는 Phase 4 루프에서 시도한다
             cases = {"current_code": EVAL / "run_bench.sh"}
-        rows = {name: run_case(pilot / name, script) for name, script in cases.items()}
+        pre = {}
+        if "A" in TRACKS and SEED_PAR and len(cases) > 1:
+            gpus = detect_gpus()
+            k = min(len(cases), len(gpus) if len(gpus) >= 2 else 2, os.cpu_count() or 1)
+            base_ex = _thread_env(k)
+            items = list(cases.items())
+            with ThreadPoolExecutor(k) as ex:
+                pre = dict(ex.map(lambda it: (
+                    it[1][0], run_once(it[1][1], pilot / it[1][0] / "result", 0,
+                                       dict(base_ex, CUDA_VISIBLE_DEVICES=gpus[it[0] % len(gpus)]) if len(gpus) >= 2 else base_ex)),
+                    enumerate(items)))
+        rows = {name: run_case(pilot / name, script, done=pre.get(name) if pre.get(name, (1,))[0] == 0 else None)
+                for name, script in cases.items()}
     sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")   # 표의 id마다 무엇인지 한 줄
     what = {"current_code": "수정 전 코드", **{b.get("id"): b.get("name", "") for b in sel.get("sota_baselines") or []},
             **{c.get("id"): c.get("title", "") for c in sel.get("selected_candidates") or []},
@@ -1010,12 +1165,14 @@ def pilot_runs():
 
 
 def phase_pilot():
-    agent("builder", STAGES["phase3_pilot"]["builder"], prompt(
-        "phase3_build.md", track=",".join(TRACKS), spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
-        selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
-        eval_dir=EVAL, pilot_dir=OUT / "03_pilot", author_code=CFG.get("author_code") or "없음"),
-        OUT / "03_pilot" / "builder.md", "full", env=BUILD_ENV)
-    shutil.rmtree(SELFTEST, ignore_errors=True)         # 자기 점검용 정답은 남기지 않는다
+    try:
+        agent("builder", STAGES["phase3_pilot"]["builder"], prompt(
+            "phase3_build.md", track=",".join(TRACKS), spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
+            selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
+            eval_dir=EVAL, pilot_dir=OUT / "03_pilot", author_code=CFG.get("author_code") or "없음"),
+            OUT / "03_pilot" / "builder.md", "full", env=BUILD_ENV)
+    finally:
+        shutil.rmtree(SELFTEST, ignore_errors=True)     # 자기 점검용 정답은 남기지 않는다
     harness_check()
     rows, table = pilot_runs()
     if "A" in TRACKS:   # 트랙 A는 선별 후보 중 하나 이상이 guard를 통과해야 한다. 기준선은 세지 않는다
@@ -1037,7 +1194,9 @@ def explain_scoring():
         return f"metrics.py\n```\n{read(EVAL / 'metrics.py')}\n```"
     codes = sorted(p for p in EVAL.iterdir() if p.suffix in (".py", ".sh"))
     if not out.exists() or any(p.stat().st_mtime > out.stat().st_mtime for p in codes):
-        agent("explainer", ex, prompt("phase3_explain.md", tracks=",".join(TRACKS),
+        agent("explainer", ex, prompt("phase3_explain.md", tracks=",".join(TRACKS), spec=SPEC_TEXT,
+                                      recon=read(OUT / "01_recon.md"),
+                                      selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
                                       contract=json.dumps(CONTRACT, ensure_ascii=False),
                                       pilot_check=(CFG.get("falsification") or {}).get("pilot_check", "-"),
                                       code="\n\n".join(f"### {p.name}\n```\n{read(p)}\n```" for p in codes)),
@@ -1081,9 +1240,11 @@ def phase_gate_pilot():
             return
         if a.lower() == "q":
             raise Stop("사용자가 파일럿 확인 단계에서 종료", by_user=True)
-        agent("builder", STAGES["phase3_pilot"]["builder"], prompt("phase3_fix.md", instruction=a, eval_dir=EVAL),
-              OUT / "03_pilot" / f"fix_{time.strftime('%H%M%S')}.md", "full", env=BUILD_ENV)
-        shutil.rmtree(SELFTEST, ignore_errors=True)
+        try:
+            agent("builder", STAGES["phase3_pilot"]["builder"], prompt("phase3_fix.md", instruction=a, eval_dir=EVAL),
+                  OUT / "03_pilot" / f"fix_{time.strftime('%H%M%S')}.md", "full", env=BUILD_ENV)
+        finally:
+            shutil.rmtree(SELFTEST, ignore_errors=True)
         harness_check()
         pilot_runs()
 
@@ -1128,9 +1289,7 @@ def phase_track_ab(track):
         save_state()
 
     while T["iter"] < BUDGET["max_iterations"]:
-        T["iter"] += 1
-        it, t_start = T["iter"], time.time()
-        save_state()
+        it, t_start = T["iter"] + 1, time.time()
         work = MAIN / f"{track}_iter_{it:02d}"
         cur = slot(f"{track}_{role}", st[role])
         cand = cands[it - 1] if it <= len(cands) else None
@@ -1155,7 +1314,7 @@ def phase_track_ab(track):
         else:
             s = attempt_b(work)
             delta, mp = s.get("delta_pct"), CONTRACT.get("min_improvement_pct", 1.0)
-            simpler = delta is not None and abs(delta) < mp and (s.get("net_lines") or 0) < 0   # 같은 속도에 코드가 줄면 채택
+            simpler = delta is not None and 0 <= delta < mp and (s.get("net_lines") or 0) < 0   # 성능 저하 없이 코드가 줄면 채택
             keep = bool(s.get("guard_pass")) and delta is not None and (delta >= mp or simpler)
         disc = [ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.startswith("DISCOVERY:")][:3]
         summary = ("(단순화) " if track == "B" and keep and simpler else "") + (f"[{cand.get('id')}] " if cand else "") \
@@ -1171,8 +1330,9 @@ def phase_track_ab(track):
                 T.setdefault("cases", {}).update({k: {**v, "attempt": f"{track}{it}", "commit": STATE["best_commit"]}
                                                  for k, v in s["cases"].items()})
                 (MAIN / "comparison_all.md").write_text(case_table(T["cases"]))
-            if track == "B" and (T["best_metric"] is None or (delta or 0) > 0):   # 트랙 A는 경우별 표(comparison.md)로 본다
+            if track == "B":
                 T["best_metric"] = s["primary_metric"]
+            T["advice"] = "없음"
             T["stale"] = 0
         else:
             git("reset", "--hard", STATE["best_commit"])
@@ -1184,14 +1344,32 @@ def phase_track_ab(track):
                 row(f"{it}:{name}", STATE["best_commit"][:9] if keep else "-", status, c, None, summary if i == 0 else "")
         else:
             row(it, STATE["best_commit"][:9] if keep else "-", status, s, delta, summary)
+        fail_why = f" | 사유: {s.get('guard_reason')}" if not keep and s.get("guard_reason") and s.get("guard_reason") not in summary else ""
         with open(notes, "a") as f:
-            f.write(f"- {track} iter {it} [{status}] {summary}\n")
-        # 회차가 끝날 때마다 화면에: 판정과 시간, 사람용 요약(최대 5줄)
+            f.write(f"- {track} iter {it} [{status}] {summary}{fail_why}\n")
+        model_sec, exec_sec = round(t_model - t_start, 1), round(time.time() - t_model, 1)
+        T.setdefault("timing", []).append({"iter": it, "model_sec": model_sec, "exec_sec": exec_sec, "status": status})
+        if (work / "score.json").exists():
+            sc_obj = json.loads((work / "score.json").read_text())
+            sc_obj.update(model_sec=model_sec, exec_sec=exec_sec)
+            (work / "score.json").write_text(json.dumps(sc_obj, ensure_ascii=False, indent=2))
+        # 회차가 끝날 때마다 화면에: 판정과 시간, 사람용 요약(최대 5줄) + 제어기 채점 결과
+        metric_lines = ""
+        if track in ("A", "D") and s.get("cases"):
+            fmt = lambda v: f"{v:.4g}" if isinstance(v, (int, float)) else str(v)
+            shown = list(s["cases"].items())[:8]
+            metric_lines = "  [채점] " + ", ".join(
+                f"{k}={fmt(c.get('primary_metric'))}" + (f"±{fmt(c.get('spread'))}" if c.get("spread") is not None else "")
+                + ("" if c.get("guard_pass") else " (guard X)") for k, c in shown) + (
+                f" 외 {len(s['cases']) - len(shown)}건\n" if len(s["cases"]) > len(shown) else "\n")
+        elif track == "B" and s.get("primary_metric") is not None:
+            metric_lines = f"  [채점] metric={s['primary_metric']:.4g}, delta={delta:.2f}%\n" if delta is not None else ""
         print(f"\n[{track} {it}/{BUDGET['max_iterations']}회차 끝남] "
               f"{ {'keep': '채택', 'discard': '되돌림', 'crash': '비정상 종료'}[status]}"
               f"{'' if keep else ' (' + (s.get('guard_reason') or '기준 미달')[:120] + ')'}, "
-              f"모델 {(t_model - t_start) / 60:.0f}분 + 실행·채점 {(time.time() - t_model) / 60:.0f}분\n"
-              + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]), end="", flush=True)
+              f"모델 {model_sec / 60:.0f}분 + 실행·채점 {exec_sec / 60:.0f}분\n"
+              + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]) + metric_lines,
+              end="", flush=True)
         if T["stale"] >= 2:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (B) 다른 계열 자문
             STATE["slots"][f"{track}_{role}"] = llm.escalate(cur)
             if track == "B" and st.get("unstuck_peer"):
@@ -1199,8 +1377,23 @@ def phase_track_ab(track):
                     "track_b_unstuck.md", spec=SPEC_TEXT, results=tail(tsv), notes=tail(notes, 60),
                     best_commit=STATE["best_commit"]), work / "unstuck.md", "readonly")
             T["stale"] = 0
+        T["iter"] = it                                   # 회차가 끝난 뒤에 증가 (--resume 시 미완료 회차 유실 방지)
         save_state()
-        if re.search(r"^NEXT:\s*done", text, re.M | re.I) and it >= len(cands):   # 후보가 남아 있으면 done을 무시
+        if keep and re.search(r"^NEXT:\s*done\s*$", text, re.M | re.I) and it >= len(cands):   # 되돌려진 회차나 후보 잔여 시 done 무시
+            if track == "A" and T.get("done_checks", 0) < 2 and it < BUDGET["max_iterations"]:
+                aud = STAGES["phase5_audit"]["auditors"][0]
+                chk = agent("A_done_check", aud, prompt(
+                    "track_a_done_check.md", spec=SPEC_TEXT, selected=read(OUT / "02_ideation" / "02_selected.json"),
+                    comparison_all=read(MAIN / "comparison_all.md", "없음"), notes=tail(notes, 60)),
+                    work / "done_check.md", "readonly")
+                T["done_checks"] = T.get("done_checks", 0) + 1
+                if re.search(r"^VERDICT:\s*CONTINUE\b", chk, re.M | re.I):
+                    m = re.search(r"^REASON:\s*(.+)", chk, re.M | re.I)
+                    T["advice"] = (m[1].strip() if m else chk.strip()[-400:])
+                    print(f"  [종료 검토] 계속 진행 ({aud['provider']}/{aud['model']}): {T['advice'][:200]}", flush=True)
+                    save_state()
+                    continue
+                save_state()
             break
         done = T.get("cases") or {}
         if track == "D" and all(done.get(c["id"], {}).get("trend_ok") and done.get(c["id"], {}).get("scale_ok")
@@ -1256,6 +1449,7 @@ def phase_final_test_a():
     for name, c in cases.items():
         groups.setdefault((c["attempt"], c.get("commit") or STATE["best_commit"]), []).append(name)
     per, base, seeds = {}, MAIN / "final_test", [1000 + sd for sd in range(BUDGET["seeds"])]
+    gpus = detect_gpus() if SEED_PAR else []
     shutil.rmtree(base, ignore_errors=True)
     val.rename(park)
     fin.rename(val)
@@ -1263,9 +1457,23 @@ def phase_final_test_a():
         for (att, commit), names in sorted(groups.items()):
             git("checkout", "-q", "-f", "--detach", commit)
             git("clean", "-fd")
+            script = MAIN / f"A_iter_{int(att[1:]):02d}" / "run.sh"
+            extra = {"AR_CASES": ",".join(names)}        # 하위 호환: run.sh가 지원하면 필요한 경우만 실행한다
+            runs = {}
+            if SEED_PAR and len(seeds) > 2:
+                first_res = base / att / f"seed_{seeds[0]}" / "result"
+                r0, k = measure_parallel(lambda: run_once(script, first_res, seeds[0], extra), len(seeds) - 1, gpus)
+                runs[seeds[0]] = r0
+                if k > 1:
+                    runs.update(run_parallel_seeds(
+                        script, [(sd, base / att / f"seed_{sd}" / "result") for sd in seeds[1:]], k, gpus, extra))
+                    failed = [sd for sd in seeds[1:] if runs[sd][0]]
+                    for sd in failed:                    # 동시 실행에서 죽은 시드는 혼자 다시 돌린다
+                        runs[sd] = run_once(script, base / att / f"seed_{sd}" / "result", sd, extra)
             for sd in seeds:
                 res = base / att / f"seed_{sd}" / "result"
-                rc, log, wall = run_once(MAIN / f"A_iter_{int(att[1:]):02d}" / "run.sh", res, sd)
+                rc, log, wall = runs[sd] if sd in runs else run_once(script, res, sd, extra)
+                res.parent.mkdir(parents=True, exist_ok=True)
                 (res.parent / "run.log").write_text(log)
                 for n in names:
                     per.setdefault(n, []).append(
@@ -1300,11 +1508,12 @@ def phase_confirm_b():
     work, rounds = MAIN / "B_confirm", 2 * BUDGET["bench_rounds"]
     shutil.rmtree(work, ignore_errors=True)
     runs = bench_pair(work, {"original": start, "final": best}, rounds)
-    med = {k: statistics.median(nums(v)) if nums(v) else None for k, v in runs.items()}
-    ok = {k: all(x.get("guard_pass") for x in v) for k, v in runs.items()}
+    vals = {k: nums([x for x in v if x.get("guard_pass")]) for k, v in runs.items()}
+    med = {k: statistics.median(v) if v else None for k, v in vals.items()}
+    ok = {k: all(x.get("guard_pass") for x in v) and len(vals[k]) == len(v) for k, v in runs.items()}
     out = {"original_commit": start, "final_commit": best, "rounds": rounds, "original_median": med["original"],
            "final_median": med["final"], "delta_pct": pct(med["final"], med["original"]), "final_guard_pass": ok["final"],
-           "values": {k: nums(v) for k, v in runs.items()}}
+           "values": vals}
     (MAIN / "B_confirm.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
     m = CONTRACT.get("metric", "metric")
     (MAIN / "B_confirm.md").write_text(
@@ -1319,17 +1528,22 @@ def phase_confirm_b():
 HUNT_CATS = ("extreme", "singular", "equality", "typical")   # 양극단, 특이점, 등호 근처, 평범한 값
 
 
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def run_hunter(rd):
     script = rd / "counterexample_hunter.py"
+    to = RUN_TIMEOUT * 60 if RUN_TIMEOUT else None
     for attempt in range(BUDGET["max_crash_repairs"] + 1):
-        r = sh([PY, str(script)], cwd=rd, check=False) if script.exists() else None
+        r = sh([PY, str(script)], cwd=rd, check=False, timeout=to) if script.exists() else None
         log = f"{r.stdout}{r.stderr}" if r else "counterexample_hunter.py 없음"
         (rd / "hunter.log").write_text(log)
         j = last_json(r.stdout) if r and r.returncode == 0 else None
         if j:
             # 네 범주를 모두 시험해야 한다. 등호 근처는 등호가 성립하는 입력이 없다는 이유를 적으면 0이어도 된다
             cats = j.get("by_category") if isinstance(j.get("by_category"), dict) else {}
-            miss = [c for c in HUNT_CATS if not (isinstance(cats.get(c), int) and cats[c] > 0)
+            miss = [c for c in HUNT_CATS if not (_is_int(cats.get(c)) and cats[c] > 0)
                     and not (c == "equality" and j.get("no_equality_reason"))]
             return {**{k: j.get(k) for k in ("tested_cases", "counterexamples_found", "worst_counterexample",
                                               "tightness_ok", "no_equality_reason")},
@@ -1350,9 +1564,7 @@ def phase_track_c():
     st = STAGES["phase4_track_c"]
     C = STATE.setdefault("track_C", {"round": 0, "verdict": None})
     while C["round"] < BUDGET["max_debate_rounds"]:
-        C["round"] += 1
-        n = C["round"]
-        save_state()
+        n = C["round"] + 1
         rd, prev = MAIN / f"C_round_{n:02d}", MAIN / f"C_round_{n - 1:02d}"
         proof = agent("C_prover", st["prover"], prompt(
             "track_c_prove.md", n=n, spec=SPEC_TEXT, selected=read(OUT / "02_ideation" / "02_selected.json"),
@@ -1369,13 +1581,17 @@ def phase_track_c():
             logic = {"logic_sound": False, "fatal_flaws": ["반박 모델의 판정 JSON을 다시 요청해도 받지 못함"]}
         v = {**run_hunter(rd), **{k: logic.get(k) for k in ("logic_sound", "scope_realistic", "non_trivial", "fatal_flaws")}}
         (MAIN / f"round_{n}_verdict.json").write_text(json.dumps(v, ensure_ascii=False, indent=2))
-        C["verdict"] = v
+        C["verdict"], C["round"] = v, n
         save_state()
-        if v["logic_sound"] and v["counterexamples_found"] == 0 and (v["tested_cases"] or 0) > 0 \
+        ce_ok = _is_int(v["counterexamples_found"]) and v["counterexamples_found"] == 0
+        tc_ok = _is_int(v["tested_cases"]) and v["tested_cases"] > 0
+        if v["logic_sound"] and not v.get("fatal_flaws") and ce_ok and tc_ok \
                 and v["scope_realistic"] and v["non_trivial"] and v["tightness_ok"] and not v["coverage_missing"]:
             return
     v = C["verdict"]
-    if not v["logic_sound"] or v["counterexamples_found"] != 0 or not v["tested_cases"]:
+    ce_ok = _is_int(v["counterexamples_found"]) and v["counterexamples_found"] == 0
+    tc_ok = _is_int(v["tested_cases"]) and v["tested_cases"] > 0
+    if not v["logic_sound"] or v.get("fatal_flaws") or not ce_ok or not tc_ok:
         raise Stop(f"트랙 C 기각: 논리 결함 또는 수치 반례\n{json.dumps(v, ensure_ascii=False)}")
     last = MAIN / f"C_round_{C['round']:02d}"
     names = {"extreme": "극단", "singular": "특이점", "equality": "등호 근처", "typical": "평범한 값"}
@@ -1396,15 +1612,27 @@ def phase_track_c():
 
 
 # ---- Phase 5: 다른 계열 모델의 감사 → 보고서
+def _prioritized_files():
+    # 400개 절단 시 최종 결과와 핵심 요약 파일이 잘리지 않도록 먼저 배치한다
+    all_f = sorted(str(p.relative_to(REPO)) for p in OUT.rglob("*")
+                   if p.is_file() and p.suffix in (".json", ".tsv", ".csv", ".log", ".md", ".py", ".sh"))
+    key_names = {"01_recon.md", "02_selected.json", "01_claims_selected.json", "pilot_table.md",
+                 "comparison_all.md", "final_test.md", "final_test.json", "B_confirm.md", "B_confirm.json",
+                 "reproduction.md", "reproduction.json", "questions_for_authors.md", "results.tsv", "notes.md"}
+    prio = [f for f in all_f if Path(f).name in key_names or "/evaluation/" in f or "round_" in Path(f).name]
+    rest = [f for f in all_f if f not in set(prio)]
+    return (prio + rest)[:400]
+
+
 def phase_audit():
     st = STAGES["phase5_audit"]
-    files = sorted(str(p.relative_to(REPO)) for p in OUT.rglob("*")
-                   if p.is_file() and p.suffix in (".json", ".tsv", ".csv", ".log", ".md", ".py", ".sh"))
+    files = _prioritized_files()
     verdicts = "\n".join(f"{p.name}: {p.read_text()}" for p in sorted(MAIN.glob("round_*_verdict.json"))) or "없음"
     final = "\n\n".join(read(MAIN / f) for f in ("final_test.md", "B_confirm.md", "reproduction.md",
                                                  "questions_for_authors.md") if (MAIN / f).exists()) or "없음"
-    ctx = dict(spec=SPEC_TEXT, tracks=",".join(TRACKS), files="\n".join(files[:400]), results=tail(MAIN / "results.tsv", 80),
-               verdicts=verdicts, selected=read(OUT / "02_ideation" / "02_selected.json"), out_dir=OUT, final=final)
+    ctx = dict(spec=SPEC_TEXT, tracks=",".join(TRACKS), files="\n".join(files), results=tail(MAIN / "results.tsv", 80),
+               verdicts=verdicts, selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
+               out_dir=OUT, final=final)
     texts = parallel([(s, prompt("phase5_audit.md", **ctx), OUT / "05_audit" / f"auditor_{i:02d}.md", "readonly", True)
                       for i, s in enumerate(st["auditors"], 1)])
     (OUT / "05_audit.md").write_text("\n\n".join(
@@ -1442,13 +1670,33 @@ NUM_RE = re.compile(r"(?<![\w.])-?(?:\d+\.\d+(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)(
 
 
 def unmatched_numbers(report):
-    # 보고서의 소수(소수점이나 지수가 있는 수) 가운데 결과 파일과 조사 결과 어디에도 없는 값. 반올림과 % 변환은 같은 값으로 본다.
-    # 계산해서 나온 값일 수도 있으므로 판정은 checker가 한다. 감사 글과 보고서 자신은 근거로 치지 않는다
-    srcs = [p for p in OUT.rglob("*") if p.is_file() and p.stat().st_size < 5e6 and "05_audit" not in p.parts
-            and (p.suffix in (".json", ".tsv", ".csv") or p.name in (
-                "01_recon.md", "comparison.md", "comparison_all.md", "final_test.md", "B_confirm.md", "pilot_table.md",
-                "reproduction.md", "paper.txt"))]
-    known = sorted({float(x) for p in srcs for x in NUM_RE.findall(read(p))})
+    # 보고서의 소수(소수점이나 지수가 있는 수) 가운데 채택·최종 결과 파일 어디에도 없는 값. 반올림과 % 변환은 같은 값으로 본다.
+    # 버려진 회차, 탐색(exploratory), 감사·보고서, 선행연구 원문은 근거 풀에서 제외한다
+    kept_dirs, kept_tsv_lines = set(), []
+    if (MAIN / "results.tsv").exists():
+        for ln in read(MAIN / "results.tsv").splitlines()[1:]:
+            cols = ln.split("\t")
+            if len(cols) >= 3 and cols[2] == "keep":
+                kept_tsv_lines.append(ln)
+                m = re.match(r"([ABD])(\d+)", cols[0])
+                if m:
+                    kept_dirs.add(f"{m[1]}_iter_{int(m[2]):02d}")
+    top_names = {"comparison_all.md", "final_test.md", "final_test.json", "B_confirm.md", "B_confirm.json",
+                 "pilot_table.md", "reproduction.md", "reproduction.json"}
+    srcs = []
+    for p in OUT.rglob("*"):
+        if not p.is_file() or p.stat().st_size >= 5e6:
+            continue
+        if any(x in p.parts for x in ("05_audit", "exploratory")):
+            continue
+        if p.name in top_names or re.fullmatch(r"round_\d+_verdict\.json", p.name):
+            srcs.append(p)
+        elif p.parent.name in kept_dirs and p.name in ("score.json", "comparison.md"):
+            srcs.append(p)
+        elif "final_test" in p.parts and p.suffix in (".json", ".csv", ".tsv"):
+            srcs.append(p)
+    known = sorted({float(x) for text_src in ([read(p) for p in srcs] + kept_tsv_lines)
+                    for x in NUM_RE.findall(text_src) if math.isfinite(float(x))})
 
     def found(v, tol):
         i = bisect.bisect_left(known, v - tol)
@@ -1458,7 +1706,9 @@ def unmatched_numbers(report):
         mant, _, exp = x.lower().partition("e")
         tol = 0.5 * 10 ** (int(exp or 0) - (len(mant.split(".")[1]) if "." in mant else 0))   # 마지막 자리의 반올림 폭
         v = float(x)
-        if not any(found(a, b) for a, b in ((v, tol), (v / 100, tol / 100), (v * 100, tol * 100))):
+        if not math.isfinite(v):
+            continue
+        if not any(found(a, b) for a, b in ((v, tol), (v / 100, tol / 100), (v * 100, min(tol * 100, 0.5)))):
             out.append(x)
     return out
 
@@ -1472,7 +1722,8 @@ def check_report(ch, ctx):
     try:
         _, fixes = agent_json("checker", ch, prompt("phase5_check.md", **ctx, report=draft,
                                                     comparison=read(MAIN / "comparison_all.md", "없음"),
-                                                    unmatched=", ".join(miss[:80]) or "없음"),
+                                                    unmatched=", ".join(miss[:80]) or "없음",
+                                                    fatal_json=read(OUT / "05_audit" / "fatal.json", "없음")),
                               OUT / "05_audit" / "report_check.md", "readonly", parse_fixes, FIX_SCHEMA)
     except ValueError:
         fixes = None
@@ -1495,10 +1746,15 @@ def check_report(ch, ctx):
 
 # ---- 마지막: 보고서 확인 → 커밋 하나로 합쳐 원본 저장소의 새 브랜치로 가져와 push
 def scrub():
-    # 산출물 텍스트의 절대경로를 자리표시자로 바꾼다 (긴 경로부터)
-    subs = sorted({str(REPO): "<repo>", str(VENV): "<env>", str(RUN): "<run>", str(SRC): "<repo>",
-                   str(Path.home()): "~"}.items(), key=lambda kv: -len(kv[0]))
+    # 산출물 텍스트의 절대경로와 호스트명을 자리표시자로 바꾼다 (긴 문자열부터). 잠긴 평가 파일(EVAL)은 건드리지 않는다
+    m = {str(REPO): "<repo>", str(VENV): "<env>", str(RUN): "<run>", str(SRC): "<repo>", str(Path.home()): "~"}
+    host = socket.gethostname()
+    if len(host) >= 4:
+        m[host] = "<host>"
+    subs = sorted(m.items(), key=lambda kv: -len(kv[0]))
     for p in OUT.rglob("*"):
+        if p.is_relative_to(EVAL):
+            continue
         if p.is_file() and p.suffix in (".md", ".json", ".tsv", ".csv", ".log", ".txt", ".py", ".sh", ".yaml"):
             t = p.read_text(errors="replace")
             new = t

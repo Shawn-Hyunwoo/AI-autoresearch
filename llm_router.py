@@ -25,8 +25,15 @@ def setup(providers, limits, state, save, ctx, log_dir, timeout_s=None):
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def _killpg(pid):
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def _run(argv, stdin, cwd, env):
-    # 새 프로세스 그룹으로 띄워, 시간 제한에 걸리면 CLI가 띄운 셸과 실험 프로세스까지 함께 끝낸다.
+    # 새 프로세스 그룹으로 띄워, 시간 제한이나 Ctrl-C 때 CLI가 띄운 셸과 실험 프로세스까지 함께 끝낸다.
     # stdin이 없으면 DEVNULL: tmux 터미널 입력을 CLI가 가져가지 않게 한다.
     try:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -38,9 +45,13 @@ def _run(argv, stdin, cwd, env):
         out, err = p.communicate(stdin, timeout=TIMEOUT)
         return p.returncode, out, err
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        _killpg(p.pid)
         out, err = p.communicate()
         return -9, out, f"{err}\n[시간 제한 {TIMEOUT}초 초과로 종료]"
+    except BaseException:
+        _killpg(p.pid)
+        p.wait()
+        raise
 
 
 def fill(text, ctx):
@@ -56,16 +67,47 @@ def _limited(slot):
     return any(k in LIMITS and calls.get(k, 0) >= LIMITS[k] for k in (slot["model"], slot["provider"]))
 
 
+def _is_quota(text):
+    # 순수 숫자 패턴(예: "429")은 단어 경계로 매칭해 줄번호·수치 오탐을 막는다
+    return any(re.search(rf"\b{re.escape(q)}\b", text) if q.isdigit() else q in text
+               for q in P["quota_patterns"])
+
+
+def _refund(slot):
+    # 한도 초과나 재시도로 취소된 호출은 호출 상한 차감을 되돌린다. _lock 안에서 부른다.
+    calls = STATE.setdefault("calls", {})
+    for k in (slot["model"], slot["provider"]):
+        if calls.get(k, 0) > 0:
+            calls[k] -= 1
+
+
+def _json_field(line, key):
+    try:
+        return json.loads(line).get(key)
+    except (json.JSONDecodeError, AttributeError):
+        return None
+
+
 def resolve(slot):
     # 상한에 닿았거나 한도 초과가 난 모델이면 after_quota → 벤더 fallback 순으로 바꾼다. _lock 안에서 부른다.
-    orig = slot
-    for _ in range(4):
-        if not _limited(slot):
+    orig, seen_slots, seen_vendors = slot, set(), []
+    while _limited(slot):
+        key = (slot["provider"], slot["model"], slot["effort"])
+        if key in seen_slots:
             break
+        seen_slots.add(key)
+        if slot["provider"] not in seen_vendors:
+            seen_vendors.append(slot["provider"])
         slot = slot.get("after_quota") or P["vendors"][slot["provider"]]["fallback_on_quota"]
-    if _limited(slot):   # 대체 모델도 막혔으면 그 벤더의 강한 순서 목록에서 한도가 남은 가장 강한 모델 (벤더 하나만 쓸 때 필요)
-        steps = [{"provider": slot["provider"], **s} for s in P["vendors"][slot["provider"]].get("escalation_ladder") or []]
-        slot = next((s for s in reversed(steps) if not _limited(s)), slot)
+    if _limited(slot):   # 대체 경로가 모두 막혔으면 거친 벤더들의 강한 순서 목록에서 한도가 남은 가장 강한 모델
+        if slot["provider"] not in seen_vendors:
+            seen_vendors.append(slot["provider"])
+        for vp in seen_vendors:
+            steps = [{"provider": vp, **s} for s in P["vendors"][vp].get("escalation_ladder") or []]
+            cand = next((s for s in reversed(steps) if not _limited(s)), None)
+            if cand is not None:
+                slot = cand
+                break
     if _limited(slot):
         raise RuntimeError(f"대체 모델까지 모두 한도에 걸림: {slot}")
     if slot is not orig:                                # 완료 알림의 비용 요약에 쓴다
@@ -133,7 +175,12 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
                 pf.write_text(msg)
                 p = f"다음 파일의 지시를 끝까지 읽고 그대로 수행하라: {pf}"
             argv.append(v["prompt_arg"].replace("{prompt}", p))
-        tag = f"{out_file.parent.name}_{out_file.stem}.{slot['provider']}-{slot['model']}-{slot['effort']}"
+        base_dir = Path(CTX["out_dir"]) if CTX.get("out_dir") else None
+        if base_dir and out_file.is_relative_to(base_dir):
+            stem = str(out_file.relative_to(base_dir).with_suffix("")).replace("/", "_")
+        else:
+            stem = f"{out_file.parent.name}_{out_file.stem}"
+        tag = f"{stem}.{slot['provider']}-{slot['model']}-{slot['effort']}" + (f".try{fails + 1}" if fails else "")
         (LOG_DIR / f"{tag}.prompt.md").write_text(msg)
         if v.get("output") == "file":
             out_file.unlink(missing_ok=True)
@@ -152,15 +199,17 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
         text = out_file.read_text() if v.get("output") == "file" and out_file.exists() else out
         new_id = sid
         if s and s["id"] == "jsonl":            # codex --json: 첫 이벤트 줄의 thread_id
-            new_id = next((json.loads(ln).get("thread_id") for ln in out.splitlines()
-                           if ln.startswith("{") and "thread_id" in ln), None)
+            new_id = next((tid for ln in out.splitlines() if ln.startswith("{") and "thread_id" in ln
+                           and (tid := _json_field(ln, "thread_id"))), None)
         elif s and s["id"] == "json":           # agy --output-format json: {"conversation_id", "response", "status"}
             try:
                 j = json.loads(out)
                 new_id, text = j.get("conversation_id"), j.get("response", "") if j.get("status") == "SUCCESS" else ""
             except json.JSONDecodeError:
                 new_id, text = None, ""
-        if rc == 0 and text.strip() and (not s or new_id):
+        # CLI가 한도 안내문만 출력하고 rc=0으로 정상 종료하는 경우를 짧은 응답에 한해 걸러낸다
+        short_quota = rc == 0 and len(text.strip()) < 500 and _is_quota(text.lower())
+        if rc == 0 and text.strip() and not short_quota and (not s or new_id):
             if v.get("output") != "file":
                 out_file.write_text(text)
             if session is not None:
@@ -170,16 +219,23 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
                         f.write(f"## 지시\n\n{body}\n\n## 너의 답\n\n{text}\n\n")
                     SAVE()
             return text
-        if session is not None:
-            session["id"] = None                # 이어 쓰기가 실패했으면 다음 시도는 새 세션 + 대화 기록
         tail = (out[-3000:] + err[-3000:]).lower()
-        time.sleep(15)                              # 일시적 문제(CLI 업데이트, 네트워크)가 지나가게 잠깐 기다린다
+        is_q = short_quota or _is_quota(tail)
+        if not is_q:
+            time.sleep(15)                         # 일시적 문제(CLI 업데이트, 네트워크)가 지나가게 잠깐 기다린다
         with _lock:
-            if any(q in tail for q in P["quota_patterns"]):
-                STATE.setdefault("exhausted", []).append(f"{slot['provider']}/{slot['model']}")
+            if session is not None:
+                session["id"] = None               # 이어 쓰기가 실패했으면 다음 시도는 새 세션 + 대화 기록
+            _refund(slot)
+            if is_q:
+                ex = STATE.setdefault("exhausted", [])
+                key = f"{slot['provider']}/{slot['model']}"
+                if key not in ex:
+                    ex.append(key)
                 slot = resolve(slot)
                 continue
             if fails:                              # 두 번째 실패면 멈춘다 (모델을 바꿔도 네트워크·CLI 문제는 안 풀린다)
+                SAVE()
                 raise RuntimeError(f"모델 호출 실패 rc={rc}: {slot}. 로그 {LOG_DIR / (tag + '.log')}")
             fails = 1
             STATE.setdefault("retries", []).append(f"{slot['provider']}/{slot['model']} {out_file.stem}")
