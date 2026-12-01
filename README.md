@@ -1,5 +1,7 @@
 # AI-autoresearch
 
+[Interactive Showcase (EN/KO)](https://shawn-hyunwoo.github.io/AI-autoresearch/) | [Demo Runs Repository](https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos)
+
 [한국어](#한국어) | [English](#english)
 
 ---
