@@ -130,6 +130,20 @@ def escalate(slot):
     return {**slot, "effort": v["efforts"][min(i + 1, len(v["efforts"]) - 1)]}
 
 
+def _lang_rule(lang):
+    lang = (lang or "en").strip().lower()
+    if lang in ("ko", "kr", "korean"):
+        return ("[출력 언어] 요약(SUMMARY, DISCOVERY), 채점 설명, 토론, 감사, 보고서 본문 등 "
+                "모든 자유 서술은 한국어로 통일해 쓴다. 단, 프롬프트가 지정한 구조화 태그(SUMMARY:, DISCOVERY:, NEXT:, VERDICT:), "
+                "JSON 키, 고정 판정 문구는 지정된 형식 그대로 유지한다.")
+    if lang in ("en", "english"):
+        return ("[Output language] Write all free-form text (SUMMARY, DISCOVERY, scoring explanations, "
+                "debates, audit findings, and reports) consistently in English. Keep all required structural tags "
+                "(SUMMARY:, DISCOVERY:, NEXT:, VERDICT:), JSON keys, and exact verdict keywords specified in the prompt unchanged.")
+    return (f"[Output language] Write all free-form text (SUMMARY, DISCOVERY, explanations, debates, audits, and reports) "
+            f"consistently in '{lang}'. Keep all required structural tags, JSON keys, and exact verdict keywords specified in the prompt unchanged.")
+
+
 def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
     # mode: "full"(권한 전체 허용) | "readonly". 결과 텍스트를 out_file에 쓰고 돌려준다.
     # session: 여러 번 주고받는 호출이면 호출자가 state에 보관하는 dict. {"history": 대화 기록 파일 경로}로 시작하고
@@ -138,8 +152,9 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
     out_file = Path(out_file)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     safety = fill((PROMPTS / "_safety.md").read_text(), CTX)
+    lang_rule = "\n\n" + _lang_rule(CTX.get("language"))
     rules = "\n\n" + (PROMPTS / "_writing_rules.md").read_text() if human else ""
-    prompt = f"{safety}\n\n{body}{rules}\n\n{safety}"
+    prompt = f"{safety}\n\n{body}{lang_rule}{rules}\n\n{safety}"
     with _lock:
         slot = resolve(slot)
     fails, waited = 0, False

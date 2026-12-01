@@ -202,8 +202,9 @@ SEED_PAR = BUDGET.get("seed_parallel") == "auto" and not CFG.get("build_cmd") an
 LESSONS = RUN.parent / "lessons.md"           # 같은 프로젝트의 실행들이 함께 쓰는 교훈 파일. 사람이 고치거나 지워도 된다
 for a in ADAPT:
     print(f"[조정] {a}", flush=True)
+LANG = str(CFG.get("language") or "en").strip().lower()
 llm.setup(PROV, LIMITS, STATE, save_state, {
-    "out_dir": OUT, "eval_dir": EVAL, "branch": BRANCH, "venv": VENV,
+    "out_dir": OUT, "eval_dir": EVAL, "branch": BRANCH, "venv": VENV, "language": LANG,
     "locked": ", ".join(visible_locks()) or "아직 없음"}, RUN / "llm_logs", TIMEOUT * 60 if TIMEOUT else None)
 
 
@@ -1237,6 +1238,7 @@ def phase_gate_pilot():
             git("commit", "--allow-empty", "-q", "-m", "pilot: 평가 하네스 승인 시점")
             STATE["best_commit"] = git("rev-parse", "HEAD")
             save_state()
+            print("채점 코드를 잠그고 해시를 기록했습니다.", flush=True)
             return
         if a.lower() == "q":
             raise Stop("사용자가 파일럿 확인 단계에서 종료", by_user=True)
@@ -1364,10 +1366,13 @@ def phase_track_ab(track):
                 f" 외 {len(s['cases']) - len(shown)}건\n" if len(s["cases"]) > len(shown) else "\n")
         elif track == "B" and s.get("primary_metric") is not None:
             metric_lines = f"  [채점] metric={s['primary_metric']:.4g}, delta={delta:.2f}%\n" if delta is not None else ""
+        def _fmt_dur(sec):
+            return f"{int(round(sec))}초" if sec < 60 else f"{sec / 60:.1f}분"
+
         print(f"\n[{track} {it}/{BUDGET['max_iterations']}회차 끝남] "
               f"{ {'keep': '채택', 'discard': '되돌림', 'crash': '비정상 종료'}[status]}"
               f"{'' if keep else ' (' + (s.get('guard_reason') or '기준 미달')[:120] + ')'}, "
-              f"모델 {model_sec / 60:.0f}분 + 실행·채점 {exec_sec / 60:.0f}분\n"
+              f"모델 {_fmt_dur(model_sec)} + 실행 및 채점 {_fmt_dur(exec_sec)}\n"
               + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]) + metric_lines,
               end="", flush=True)
         if T["stale"] >= 2:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (B) 다른 계열 자문
@@ -1896,6 +1901,26 @@ for t in TRACKS:
         PHASES.append(("verdict_D", phase_verdict_d))
 PHASES += [("audit", phase_audit), ("final", phase_final)]
 
+PHASE_LABELS = {
+    "workspace": "Workspace setup (isolated clone, environment)",
+    "recon": "Phase 1: Repository scan and literature survey",
+    "known_C": "Phase 1 check: Known-theorem novelty gate",
+    "paper": "Phase 1: Paper claim extraction and cross-check",
+    "claims_gate": "Human checkpoint: Select paper claims to reproduce",
+    "ideation": "Phase 2: Cross-vendor debate and candidate selection",
+    "pilot": "Phase 3: Scoring harness build and pilot run",
+    "gate_pilot": "Human checkpoint: Pilot approval and SHA-256 lock",
+    "track_A": "Phase 4: Track A main experiment loop",
+    "track_B": "Phase 4: Track B code optimization loop",
+    "track_C": "Phase 4: Track C proof and refutation rounds",
+    "track_D": "Phase 4: Track D paper reproduction loop",
+    "final_test_A": "Phase 4.5: Track A unseen final holdout check",
+    "confirm_B": "Phase 4.5: Track B direct original vs final confirmation",
+    "verdict_D": "Phase 4.5: Track D claim verdicts and author questions",
+    "audit": "Phase 5: Cross-vendor audit and report verification",
+    "final": "Final checkpoint: Summary and branch creation",
+}
+
 save_state()
 try:
     for name, fn in PHASES:
@@ -1903,7 +1928,7 @@ try:
             continue
         STATE["phase"] = name
         save_state()
-        print(f"\n== {name}", flush=True)
+        print(f"\n== {PHASE_LABELS.get(name, name)}", flush=True)
         t0, w0 = time.time(), STATE.get("wait_sec", 0)
         try:
             fn()

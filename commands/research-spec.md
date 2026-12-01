@@ -25,6 +25,7 @@ argument-hint: <연구 질문>
 1. 연구 질문을 한두 문장으로 다시 말하고 트랙(A 효용 실증, B 코드 최적화, C 정리 증명, D 논문 재현)을 하나 정한다. 사용자가 트랙을 줬으면 그것을 쓰고, 아니면 고른 트랙에 (추측)을 붙인다. 질문이 여러 트랙에 걸치면 가장 맞는 하나를 고르고, 나머지 트랙은 실행을 따로 만들라고 한 줄 적는다(한 실행에 트랙 하나만 받는다).
 2. 필수 항목 가운데 사용자가 주지 않은 것은 아래처럼 초안 값을 채운다.
    - source_repo, base_branch, copy_inputs: 저장소에서 직접 확인한다(git-ignored 입력 후보 포함).
+   - language: 기본값은 `"en"`이다. 사용자가 한국어 출력을 요청하면 `"ko"`로 적는다.
    - base_env: 프로젝트 CLAUDE.md·AGENTS.md에 적힌 env를 쓴다. 없으면 질문에 필요한 패키지가 있는 conda env를 찾아 고른다.
    - setup_cmds, build_cmd: README와 빌드 파일(pyproject.toml, setup.py, CMakeLists.txt 등)을 보고 정한다. 필요 없으면 비운다.
    - push_remote: 원본 저장소의 원격 이름.
