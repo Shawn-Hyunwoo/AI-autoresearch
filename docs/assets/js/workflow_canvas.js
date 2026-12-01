@@ -346,7 +346,11 @@
 
     function computeLayout(w, h) {
       const compact = w < 460;
-      const padX = compact ? Math.max(36, w * 0.105) : Math.max(48, w * 0.08);
+      const outerMargin = compact ? 10 : 16;
+      const minGap = compact ? 8 : 14;
+      const maxBoxW = (w - outerMargin * 2 - minGap * 4) / 5;
+      const boxW = Math.min(112, Math.max(46, Math.floor(maxBoxW)));
+      const padX = Math.max(Math.ceil(boxW / 2) + outerMargin, Math.round(w * 0.095));
       const colStep = (w - padX * 2) / 4;
       const row1Y = h * 0.22;
       const row2Y = h * 0.54;
@@ -357,9 +361,8 @@
       for (let i = 0; i < 5; i++) {
         positions.push({ x: padX + colStep * i, y: row2Y });
       }
-      const boxW = Math.min(116, Math.max(50, Math.floor(colStep - 8)));
       const boxH = compact ? 50 : 54;
-      const dr = Math.min(25, Math.max(18, Math.floor(boxW * 0.36)));
+      const dr = Math.min(25, Math.max(18, Math.floor(boxW * 0.34)));
       return { positions, row1Y, row2Y, colStep, boxW, boxH, dr, compact };
     }
 
