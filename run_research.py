@@ -938,7 +938,7 @@ def phase_paper():
     pdf = REPO / ".ar_refs" / "paper" / PAPER.name
     pdf.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(PAPER, pdf)
-    txt = d / "paper.txt"
+    txt = pdf.parent / "paper.txt"   # 추출 전문도 PDF와 함께 .ar_refs/에 두어 커밋/push에서 제외한다
     if shutil.which("pdftotext"):
         sh(["pdftotext", "-layout", str(pdf), str(txt)], check=False)
     where = f"PDF: {pdf}" + (f"\n글자로 뽑은 것(pdftotext, 표와 수식이 깨졌으면 PDF를 본다): {txt}" if txt.exists() else "")
@@ -1875,6 +1875,7 @@ def phase_final():
     genv = dict(ENV, GIT_INDEX_FILE=str(RUN / "final.index"))
     sh(["git", "read-tree", STATE["best_commit"]], env=genv)
     sh(["git", "add", "-f", f"research_runs/{RUN_ID}"], env=genv)
+    sh(["git", "rm", "-q", "--cached", "--ignore-unmatch", f"research_runs/{RUN_ID}/01_paper/paper.txt"], env=genv)   # 이전 실행 재개 시에도 논문 추출 전문은 커밋에서 제외
     tree = sh(["git", "write-tree"], env=genv).stdout.strip()
     commit = git("commit-tree", tree, "-p", STATE["base_commit"], "-m", f"autoresearch: {RUN_ID}")
     git("branch", "-f", final, commit)
