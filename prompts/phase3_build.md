@@ -21,7 +21,7 @@
 
 트랙 D(논문 재현)면 위 1~5 대신 다음을 만든다. 저자 코드({{author_code}})가 있으면 그 코드를 먼저 쓴다. 위의 '선별 결과'는 사용자가 고른 재현할 주장 목록이다.
 1. {{eval_dir}}/prepare.py: 논문 설정대로 데이터와 입력을 만들어 {{eval_dir}}/inputs/main/에 둔다. 입력이 필요 없으면 빈 폴더만 만든다. 숨길 정답이 없으면 AR_HIDDEN_DIR에는 쓰지 않아도 된다.
-2. {{eval_dir}}/metrics.py: `python metrics.py <result_dir> <주장 id>`로 실행된다. 그 주장의 결과를 읽어 stdout 마지막 줄에 JSON 한 줄을 출력한다:
+2. {{eval_dir}}/metrics.py: `python metrics.py <claim_dir> <주장 id>`로 실행된다. 제어기가 run.sh가 만든 `<result_dir>/<주장 id>` 폴더를 첫 번째 인자(`<claim_dir>`)로 직접 넘기므로, `<claim_dir>` 안에서 결과 파일을 바로 읽는다(경로에 `<주장 id>`를 다시 붙이지 않는다). stdout 마지막 줄에 JSON 한 줄을 출력한다:
    {"guard_pass": true, "guard_reason": "...", "primary_metric": 0.0, "paper_value": "논문 값", "trend_ok": true, "scale_ok": true, "note": "..."}
    guard_pass는 결과가 온전한지(파일이 있고 값이 유한한지)다. primary_metric은 그 주장의 대표 재현 값이다. trend_ok는 주장의 경향(무엇이 무엇보다 큰가, 크기에 따라 어느 방향으로 바뀌는가)이 결과에서도 성립하는지, scale_ok는 값이 논문과 같은 크기 수준인지(논문 오차 막대 안이거나 같은 자릿수)다. 수치가 똑같을 필요는 없다. 판정 기준은 결과를 보기 전에 주장 목록만 보고 정하고, 주장마다 한 줄 주석으로 적는다.
 3. {{eval_dir}}/test_gate.py: (a) 온전한 결과를 통과시키고 (b) 일부러 만든 불량 결과(빈 파일, NaN)를 guard 실패로 처리하는지 검사한다. 모두 통과하면 exit 0.

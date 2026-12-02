@@ -40,14 +40,14 @@ def _run(argv, stdin, cwd, env):
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env,
                              start_new_session=True)
     except FileNotFoundError:   # CLI 자동 업데이트 중에는 실행 파일이 잠깐 없다. 실패로 보고 다시 시도하게 한다
-        return 127, "", f"[실행 파일 없음: {argv[0]}]"
+        return 127, "", f"[Executable not found: {argv[0]}]"
     try:
         out, err = p.communicate(stdin, timeout=TIMEOUT)
         return p.returncode, out, err
     except subprocess.TimeoutExpired:
         _killpg(p.pid)
         out, err = p.communicate()
-        return -9, out, f"{err}\n[시간 제한 {TIMEOUT}초 초과로 종료]"
+        return -9, out, f"{err}\n[Terminated: exceeded {TIMEOUT}s call timeout]"
     except BaseException:
         _killpg(p.pid)
         p.wait()
@@ -109,7 +109,7 @@ def resolve(slot):
                 slot = cand
                 break
     if _limited(slot):
-        raise RuntimeError(f"대체 모델까지 모두 한도에 걸림: {slot}")
+        raise RuntimeError(f"All fallback models hit quota limits: {slot}")
     if slot is not orig:                                # 완료 알림의 비용 요약에 쓴다
         STATE.setdefault("fallbacks", []).append(f"{orig['provider']}/{orig['model']} → {slot['provider']}/{slot['model']}")
     calls = STATE["calls"]
@@ -161,7 +161,7 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
     while True:
         v = P["vendors"][slot["provider"]]
         if slot["effort"] not in v["efforts"]:
-            raise RuntimeError(f"{slot['provider']}에 없는 추론 단계: {slot['effort']}")
+            raise RuntimeError(f"Unsupported effort '{slot['effort']}' for provider '{slot['provider']}'")
         s = v.get("session") if session is not None else None
         resume = bool(s and session.get("id") and session.get("provider") == slot["provider"]
                       and session.get("model") == slot["model"])
@@ -251,7 +251,7 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
                 continue
             if fails:                              # 두 번째 실패면 멈춘다 (모델을 바꿔도 네트워크·CLI 문제는 안 풀린다)
                 SAVE()
-                raise RuntimeError(f"모델 호출 실패 rc={rc}: {slot}. 로그 {LOG_DIR / (tag + '.log')}")
+                raise RuntimeError(f"Model call failed rc={rc}: {slot}. Log: {LOG_DIR / (tag + '.log')}")
             fails = 1
             STATE.setdefault("retries", []).append(f"{slot['provider']}/{slot['model']} {out_file.stem}")
             slot = resolve(slot)                   # 같은 슬롯으로 한 번만 더
