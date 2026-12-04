@@ -1,25 +1,27 @@
-/* Auto-playing high-DPI canvases:
-   1. Hero Live Orchestrator Preview
-   2. Section 1 Interactive 10-Step Workflow Theater
+/* 1. Hero hub figure (DOM): the controller between three models, locked scoring and a human
+   2. Workflow walkthrough canvas: 10 stages with a per-stage detail strip
 */
 
 (function () {
-  const VENDOR_COLORS = {
-    primary: "#A78BFA",
-    rival: "#2DD4BF",
-    claude: "#F59E0B",
-    agy: "#38BDF8",
-    codex: "#34D399",
-    ctrl: "#818CF8",
-    human: "#3B82F6"
-  };
+  // Colours for drawing on the dark figure panel. Brightness shows progress;
+  // green is used only where something was verified.
+  const INK = "#E9EEEB";
+  const MUTED = "#A3AFA9";
+  const FAINT = "#7B8882";
+  const LINE = "rgba(233, 238, 235, 0.16)";
+  const LINE_HI = "rgba(233, 238, 235, 0.40)";
+  const FILL = "#171F1C";
+  const FILL_ON = "#222C29";
+  const TRACK = "#262F2C";
+  const PASS = "#5CC596";
+  const WARN = "#DEB05B";
+
+  const SANS = "'Pretendard Variable', Pretendard, sans-serif";
+  const MONO = "'JetBrains Mono', 'Pretendard Variable', monospace";
 
   const VENDOR_LABELS = {
-    primary: { en: "Writer / Builder", ko: "작성 모델" },
-    rival:   { en: "Critic / Auditor (other vendor)", ko: "검증 모델 (타사)" },
-    claude:  { en: "Claude", ko: "Claude" },
-    agy:     { en: "Gemini (agy)", ko: "Gemini (agy)" },
-    codex:   { en: "Codex", ko: "Codex" },
+    primary: { en: "Writer / builder", ko: "작성 모델" },
+    rival:   { en: "Critic / auditor (other vendor)", ko: "검증 모델 (타사)" },
     ctrl:    { en: "Controller", ko: "제어기" },
     human:   { en: "Human", ko: "사람" }
   };
@@ -65,259 +67,134 @@
     ctx.closePath();
   }
 
+  // Role mark, same shapes as the .mark classes in main.css
+  function drawMark(ctx, role, x, y, color) {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    if (role === "rival") {
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (role === "ctrl") {
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+    } else if (role === "human") {
+      drawDiamond(ctx, x, y, 4);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   function lerp(a, b, t) {
     return a + (b - a) * t;
   }
 
   /* =========================================================================
-     1. HERO LIVE ORCHESTRATOR CANVAS
+     1. HERO RUN RECORD
+     Rows are the stages of the published Track A (Monte Carlo) run, columns
+     are who acts. Models are named by role order (LLM 1 writes, LLM 2 checks)
+     because any configured CLI can take either seat.
      ========================================================================= */
-  function createHeroCanvas() {
-    const canvas = document.getElementById("hero-canvas");
-    const badgeEl = document.getElementById("hero-phase-badge");
-    const feedEl = document.getElementById("hero-feed");
-    if (!canvas) return { setLang: function () {} };
+  function createHeroHub() {
+    const stage = document.getElementById("hub-stage");
+    const captionEl = document.getElementById("hub-caption");
+    if (!stage) return { setLang: function () {} };
+
+    // Each step: the spokes a message travels along, as [from, to]
+    const STEPS = [
+      { key: "hub_step_write", links: [["llm1", "ctrl"]] },
+      { key: "hub_step_check", links: [["ctrl", "llm2"], ["ctrl", "llm3"]] },
+      { key: "hub_step_score", links: [["ctrl", "lock"]] },
+      { key: "hub_step_gate",  links: [["ctrl", "human"]] }
+    ];
+    const STEP_MS = 2800;
 
     let lang = "en";
+    let step = 0;
+    let timer = null;
     let visible = true;
-    let startTs = null;
-    let lastPhaseIdx = 0;
 
-    const PHASES = [
-      {
-        badge: { en: "Phase 1: Literature Survey", ko: "Phase 1: 문헌 교차 조사" },
-        links: [["claude", "ctrl"], ["agy", "ctrl"], ["codex", "ctrl"]],
-        tag: "PASS", tagClass: "tag-pass",
-        msg: { en: "arXiv & Crossref API verified 11/12 citations", ko: "arXiv, Crossref API 인용 11/12건 실존 확인" }
-      },
-      {
-        badge: { en: "Phase 2: Cross-Vendor Debate", ko: "Phase 2: 타사 모델 1:1 토론" },
-        links: [["claude", "codex"], ["agy", "claude"], ["codex", "ctrl"]],
-        tag: "INFO", tagClass: "tag-info",
-        msg: { en: "Proposer vs rival Critic: 2 kept, 3 dropped", ko: "제안 대 타사 비평: 후보 2건 채택, 3건 탈락" }
-      },
-      {
-        badge: { en: "Gate 2: Approval & SHA-256 Lock", ko: "Gate 2: 승인 및 SHA-256 잠금" },
-        links: [["human", "ctrl"], ["ctrl", "hidden"]],
-        tag: "GATE", tagClass: "tag-gate",
-        msg: { en: "evaluation/ locked read-only; hidden/ isolated", ko: "채점 코드 읽기 전용 잠금, 정답 폴더 분리 완료" }
-      },
-      {
-        badge: { en: "Phase 4: Keep / Discard Loop", ko: "Phase 4: 본 실험 채택 / 되돌림" },
-        links: [["claude", "ctrl"], ["ctrl", "hidden"]],
-        tag: "PASS", tagClass: "tag-pass",
-        msg: { en: "A3 passed 5/5 seeds -> committed; A2 discarded", ko: "A3 전 시드 통과해 커밋, A2 조건 미달로 되돌림" }
-      },
-      {
-        badge: { en: "Phase 5: Cross-Vendor Audit", ko: "Phase 5: 타사 모델 10항목 감사" },
-        links: [["agy", "ctrl"], ["codex", "ctrl"], ["ctrl", "human"]],
-        tag: "PASS", tagClass: "tag-pass",
-        msg: { en: "10/10 checks passed, 0 fatal, 42/42 numbers matched", ko: "10항목 감사 통과, 치명적 결함 0건, 보고서 수치 42/42 일치" }
-      }
-    ];
+    const nodes = {};
+    stage.querySelectorAll("[data-hub]").forEach(function (el) {
+      nodes[el.getAttribute("data-hub")] = el;
+    });
 
-    // Pre-seed 3 log entries so the feed box is balanced immediately on page load
-    let feedHistory = [PHASES[0], PHASES[4], PHASES[3]];
+    // Spokes and travelling dots are created from the node positions in the markup
+    const svg = stage.querySelector(".hub-lines");
+    const lines = {};
+    const dots = {};
+    Object.keys(nodes).forEach(function (id) {
+      if (id === "ctrl") return;
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("x1", parseFloat(nodes.ctrl.style.left));
+      line.setAttribute("y1", parseFloat(nodes.ctrl.style.top));
+      line.setAttribute("x2", parseFloat(nodes[id].style.left));
+      line.setAttribute("y2", parseFloat(nodes[id].style.top));
+      svg.appendChild(line);
+      lines[id] = line;
+      const dot = document.createElement("i");
+      dot.className = "hub-dot";
+      dot.setAttribute("aria-hidden", "true");
+      stage.appendChild(dot);
+      dots[id] = dot;
+    });
 
-    function pushFeed(phase) {
-      feedHistory.unshift(phase);
-      if (feedHistory.length > 3) feedHistory.length = 3;
-      renderFeed();
+    function render() {
+      const cur = STEPS[step];
+      const on = {};
+      cur.links.forEach(function (pair) { on[pair[0]] = true; on[pair[1]] = true; });
+      Object.keys(nodes).forEach(function (id) {
+        nodes[id].classList.toggle("is-on", !!on[id]);
+        if (lines[id]) lines[id].classList.toggle("is-on", !!on[id]);
+        if (dots[id]) dots[id].classList.remove("is-moving");
+      });
+      const dict = (window.AR_I18N && (window.AR_I18N[lang] || window.AR_I18N.en)) || {};
+      if (captionEl) captionEl.textContent = dict[cur.key] || "";
+      if (dict.hub_aria) stage.parentNode.setAttribute("aria-label", dict.hub_aria);
+
+      if (REDUCED_MOTION) return;
+      cur.links.forEach(function (pair) {
+        const dot = dots[pair[0] === "ctrl" ? pair[1] : pair[0]];
+        dot.style.left = nodes[pair[0]].style.left;
+        dot.style.top = nodes[pair[0]].style.top;
+        void dot.offsetWidth;   // restart the transition from the source node
+        dot.classList.add("is-moving");
+        dot.style.left = nodes[pair[1]].style.left;
+        dot.style.top = nodes[pair[1]].style.top;
+      });
     }
 
-    function renderFeed() {
-      if (!feedEl) return;
-      feedEl.innerHTML = feedHistory.map(function (p, i) {
-        const msg = pickText(p.msg, lang);
-        return '<div class="feed-row ' + (i === 0 ? "is-new" : "") + '">' +
-          '<span class="feed-tag ' + p.tagClass + '">' + p.tag + "</span>" +
-          '<span class="feed-msg">' + msg + "</span>" +
-          "</div>";
-      }).join("");
+    function schedule() {
+      clearTimeout(timer);
+      if (REDUCED_MOTION || !visible) return;
+      timer = setTimeout(function () {
+        step = (step + 1) % STEPS.length;
+        render();
+        schedule();
+      }, STEP_MS);
     }
 
-    if (badgeEl) badgeEl.textContent = pickText(PHASES[0].badge, lang);
-    renderFeed();
-
-    const observer = new IntersectionObserver(function (entries) {
+    new IntersectionObserver(function (entries) {
       visible = entries[0].isIntersecting;
-    }, { threshold: 0.05 });
-    observer.observe(canvas);
+      schedule();
+    }, { threshold: 0.2 }).observe(stage);
 
-    function draw(now) {
-      requestAnimationFrame(draw);
-      if (!visible) return;
-      if (startTs === null) startTs = now;
-
-      const t = (now - startTs) * 0.001;
-      const phaseDuration = 3.2;
-      const phaseIdx = Math.floor(t / phaseDuration) % PHASES.length;
-      const phaseT = (t % phaseDuration) / phaseDuration;
-      const phase = PHASES[phaseIdx];
-
-      if (phaseIdx !== lastPhaseIdx) {
-        lastPhaseIdx = phaseIdx;
-        if (badgeEl) badgeEl.textContent = pickText(phase.badge, lang);
-        pushFeed(phase);
-      }
-
-      const { ctx, w, h } = fitCanvas(canvas);
-      ctx.clearRect(0, 0, w, h);
-
-      // Subtle blueprint grid inside dark hero canvas
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.06)";
-      ctx.lineWidth = 1;
-      for (let gx = 24; gx < w; gx += 28) {
-        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
-      }
-      for (let gy = 24; gy < h; gy += 28) {
-        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
-      }
-
-      const nodes = {
-        ctrl:   { x: w * 0.50, y: h * 0.57, r: 25, color: VENDOR_COLORS.ctrl,   label: { en: "Controller", ko: "제어기" },     labelPos: "bottom" },
-        claude: { x: w * 0.16, y: h * 0.41, r: 20, color: VENDOR_COLORS.claude, label: { en: "Claude", ko: "Claude" },         labelPos: "bottom" },
-        agy:    { x: w * 0.50, y: h * 0.20, r: 20, color: VENDOR_COLORS.agy,    label: { en: "Gemini (agy)", ko: "Gemini (agy)" }, labelPos: "top" },
-        codex:  { x: w * 0.84, y: h * 0.41, r: 20, color: VENDOR_COLORS.codex,  label: { en: "Codex", ko: "Codex" },           labelPos: "bottom" },
-        human:  { x: w * 0.22, y: h * 0.80, r: 18, color: VENDOR_COLORS.human,  label: { en: "Human", ko: "사람" },            labelPos: "bottom", diamond: true },
-        hidden: { x: w * 0.78, y: h * 0.80, r: 17, color: "#F87171",            label: { en: "Locked Eval", ko: "잠긴 채점" }, labelPos: "bottom", vault: true }
-      };
-
-      const basePairs = [
-        ["claude", "ctrl"], ["agy", "ctrl"], ["codex", "ctrl"],
-        ["human", "ctrl"], ["ctrl", "hidden"],
-        ["claude", "agy"], ["agy", "codex"], ["claude", "codex"]
-      ];
-
-      function edgeControl(k1, k2) {
-        if ((k1 === "claude" && k2 === "codex") || (k1 === "codex" && k2 === "claude")) {
-          return { cx: w * 0.50, cy: h * 0.34 };
-        }
-        return null;
-      }
-
-      function traceEdge(k1, k2) {
-        const a = nodes[k1], b = nodes[k2];
-        const cp = edgeControl(k1, k2);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        if (cp) ctx.quadraticCurveTo(cp.cx, cp.cy, b.x, b.y);
-        else ctx.lineTo(b.x, b.y);
-      }
-
-      function sampleEdge(k1, k2, p) {
-        const a = nodes[k1], b = nodes[k2];
-        const cp = edgeControl(k1, k2);
-        if (!cp) return { x: lerp(a.x, b.x, p), y: lerp(a.y, b.y, p) };
-        const u = 1 - p;
-        return {
-          x: u * u * a.x + 2 * u * p * cp.cx + p * p * b.x,
-          y: u * u * a.y + 2 * u * p * cp.cy + p * p * b.y
-        };
-      }
-
-      // Draw resting edges
-      basePairs.forEach(function (pair) {
-        traceEdge(pair[0], pair[1]);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash(pair[1] === "hidden" ? [4, 4] : []);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      });
-
-      // Draw active phase links + glowing packets
-      const activeSet = new Set();
-      phase.links.forEach(function (pair, idx) {
-        const a = nodes[pair[0]];
-        activeSet.add(pair[0]);
-        activeSet.add(pair[1]);
-
-        traceEdge(pair[0], pair[1]);
-        ctx.strokeStyle = a.color;
-        ctx.globalAlpha = 0.65;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-
-        if (!REDUCED_MOTION) {
-          const prog = (phaseT * 1.45 + idx * 0.24) % 1;
-          const pt = sampleEdge(pair[0], pair[1], prog);
-          const grad = ctx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, 11);
-          grad.addColorStop(0, "#FFFFFF");
-          grad.addColorStop(0.35, a.color);
-          grad.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      });
-
-      // Draw nodes
-      Object.keys(nodes).forEach(function (key) {
-        const n = nodes[key];
-        const active = activeSet.has(key);
-
-        if (active) {
-          const pulse = REDUCED_MOTION ? 0.4 : (0.5 + 0.5 * Math.sin(t * 5));
-          const halo = ctx.createRadialGradient(n.x, n.y, n.r * 0.4, n.x, n.y, n.r + 14 + pulse * 6);
-          halo.addColorStop(0, n.color + "55");
-          halo.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = halo;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, n.r + 20, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        ctx.fillStyle = "#0F172A";
-        ctx.strokeStyle = active ? n.color : "rgba(148, 163, 184, 0.35)";
-        ctx.lineWidth = active ? 2.2 : 1.4;
-
-        if (n.diamond) {
-          drawDiamond(ctx, n.x, n.y, n.r);
-          ctx.fill();
-          ctx.stroke();
-        } else if (n.vault) {
-          roundRect(ctx, n.x - 27, n.y - 16, 54, 32, 7);
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-
-        // Inner dot
-        ctx.fillStyle = active ? n.color : "#64748B";
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, key === "ctrl" ? 5.5 : 4, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Localized node label with safe maxWidth
-        ctx.textAlign = "center";
-        ctx.font = "600 12px 'JetBrains Mono', 'Noto Sans KR', monospace";
-        ctx.fillStyle = active ? "#F8FAFC" : "#CBD5E1";
-        const labelY = n.labelPos === "top" ? (n.y - n.r - 11) : (n.y + n.r + 16);
-        const maxLabelW = key === "agy" ? w * 0.48 : w * 0.30;
-        ctx.fillText(pickText(n.label, lang), n.x, labelY, maxLabelW);
-      });
-    }
-
-    requestAnimationFrame(draw);
+    render();
+    schedule();
 
     return {
       setLang: function (newLang) {
         lang = newLang;
-        if (badgeEl) badgeEl.textContent = pickText(PHASES[lastPhaseIdx].badge, lang);
-        renderFeed();
+        render();
       }
     };
   }
 
   /* =========================================================================
-     2. INTERACTIVE 10-STEP WORKFLOW THEATER CANVAS
+     2. WORKFLOW WALKTHROUGH CANVAS
      ========================================================================= */
   function createWorkflowTheater(onStepChange, onPlayStateChange) {
     const canvas = document.getElementById("wf-canvas");
@@ -349,11 +226,11 @@
       const outerMargin = compact ? 10 : 16;
       const minGap = compact ? 8 : 14;
       const maxBoxW = (w - outerMargin * 2 - minGap * 4) / 5;
-      const boxW = Math.min(112, Math.max(46, Math.floor(maxBoxW)));
+      const boxW = Math.min(116, Math.max(46, Math.floor(maxBoxW)));
       const padX = Math.max(Math.ceil(boxW / 2) + outerMargin, Math.round(w * 0.095));
       const colStep = (w - padX * 2) / 4;
-      const row1Y = h * 0.22;
-      const row2Y = h * 0.54;
+      const row1Y = h * 0.17;
+      const row2Y = h * 0.47;
       const positions = [];
       for (let i = 0; i < 5; i++) {
         positions.push({ x: padX + colStep * i, y: row1Y });
@@ -361,264 +238,256 @@
       for (let i = 0; i < 5; i++) {
         positions.push({ x: padX + colStep * i, y: row2Y });
       }
-      const boxH = compact ? 50 : 54;
-      const dr = Math.min(25, Math.max(18, Math.floor(boxW * 0.34)));
+      const boxH = 56;
+      const dr = Math.min(26, Math.max(18, Math.floor(boxW * 0.34)));
       return { positions, row1Y, row2Y, colStep, boxW, boxH, dr, compact };
     }
 
+    // Three labelled boxes side by side; items are [text, isOutput]
     function drawTriBoxes(ctx, innerL, innerW, cy, t, items, animated) {
-      const gap = innerW < 360 ? 6 : 10;
+      const gap = innerW < 360 ? 6 : 12;
       const segW = (innerW - gap * 2) / 3;
-      const fontPx = innerW < 360 ? 9.5 : 10.5;
       items.forEach(function (item, i) {
         const bx = innerL + i * (segW + gap);
-        roundRect(ctx, bx, cy - 13, segW, 26, 6);
-        ctx.fillStyle = "rgba(30, 41, 59, 0.72)";
+        roundRect(ctx, bx, cy - 14, segW, 28, 4);
+        ctx.fillStyle = FILL;
         ctx.fill();
-        ctx.strokeStyle = item[1] + "88";
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = item[1] ? LINE_HI : LINE;
+        ctx.lineWidth = 1;
         ctx.stroke();
 
         if (animated && !REDUCED_MOTION) {
           const px = lerp(bx + 8, bx + segW - 8, (t * 0.85 + i * 0.28) % 1);
-          ctx.fillStyle = item[1];
-          ctx.beginPath();
-          ctx.arc(px, cy + 10, 2.2, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillStyle = MUTED;
+          ctx.fillRect(px - 1, cy + 11, 2, 2);
         }
 
-        ctx.fillStyle = item[1];
+        ctx.fillStyle = item[1] ? INK : MUTED;
         ctx.textAlign = "center";
-        ctx.font = "600 " + fontPx + "px 'JetBrains Mono', 'Noto Sans KR', monospace";
-        ctx.fillText(item[0], bx + segW / 2, cy + 3.5, segW - 8);
+        ctx.font = "500 11px " + (item[1] ? MONO : SANS);
+        ctx.fillText(item[0], bx + segW / 2, cy + 4, segW - 8);
       });
     }
 
     function drawDebatePingPong(ctx, innerL, innerR, innerW, cy, t) {
       const compact = innerW < 360;
-      const leftTxt = lang === "ko" ? "제안 모델" : (compact ? "Proposer" : "Proposer (Writer)");
-      const rightTxt = lang === "ko" ? "비평 모델" : (compact ? "Critic" : "Critic (Auditor)");
-      const labelW = Math.min(126, innerW * 0.33);
+      const leftTxt = lang === "ko" ? "제안 모델" : (compact ? "Proposer" : "Proposer (writer)");
+      const rightTxt = lang === "ko" ? "비평 모델" : (compact ? "Critic" : "Critic (auditor)");
+      const labelW = Math.min(132, innerW * 0.33);
       const lx = innerL + labelW + 8;
       const rx = innerR - labelW - 8;
 
       ctx.beginPath();
       ctx.moveTo(lx, cy);
       ctx.lineTo(rx, cy);
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      const ping = REDUCED_MOTION ? 0.5 : (0.5 - 0.5 * Math.cos(t * 3.8));
-      const bx = lerp(lx, rx, ping);
-      ctx.fillStyle = ping < 0.5 ? VENDOR_COLORS.primary : VENDOR_COLORS.rival;
-      ctx.beginPath();
-      ctx.arc(bx, cy, 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.font = "600 " + (compact ? 9.5 : 10.5) + "px 'JetBrains Mono', 'Noto Sans KR', monospace";
-      ctx.textAlign = "right";
-      ctx.fillStyle = VENDOR_COLORS.primary;
-      ctx.fillText(leftTxt, lx - 8, cy + 4, labelW);
-      ctx.textAlign = "left";
-      ctx.fillStyle = VENDOR_COLORS.rival;
-      ctx.fillText(rightTxt, rx + 8, cy + 4, labelW);
-    }
-
-    function drawMicroStage(ctx, w, h, stepIdx, t, sc) {
-      const bandY = h * 0.75;
-      const bandH = h * 0.21;
-      const bandX = 14;
-      const bandW = w - 28;
-      const innerL = bandX + 12;
-      const innerR = bandX + bandW - 12;
-      const innerW = innerR - innerL;
-      const headY = bandY + 20;
-      const cy = bandY + bandH * 0.67;
-
-      ctx.save();
-      roundRect(ctx, bandX, bandY, bandW, bandH, 10);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(51, 65, 85, 0.85)";
+      ctx.strokeStyle = LINE_HI;
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.clip();
 
-      ctx.font = "600 10px 'JetBrains Mono', 'Noto Sans KR', monospace";
-      ctx.fillStyle = "#64748B";
+      drawMark(ctx, "primary", lx, cy, INK);
+      ctx.fillStyle = FILL;
+      ctx.beginPath();
+      ctx.arc(rx, cy, 4, 0, Math.PI * 2);
+      ctx.fill();
+      drawMark(ctx, "rival", rx, cy, INK);
+
+      const ping = REDUCED_MOTION ? 0.5 : (0.5 - 0.5 * Math.cos(t * 3.8));
+      ctx.fillStyle = INK;
+      ctx.fillRect(lerp(lx + 8, rx - 8, ping) - 1.5, cy - 1.5, 3, 3);
+
+      ctx.font = "500 11px " + SANS;
+      ctx.fillStyle = MUTED;
+      ctx.textAlign = "right";
+      ctx.fillText(leftTxt, lx - 12, cy + 4, labelW);
       ctx.textAlign = "left";
-      ctx.fillText(lang === "ko" ? "단계 실시간 상태" : "STAGE TELEMETRY", innerL, headY, innerW * 0.42);
+      ctx.fillText(rightTxt, rx + 12, cy + 4, labelW);
+    }
 
-      const prog = Math.min(1, stepElapsed / (BASE_DURATION / speed));
+    function drawBar(ctx, x, cy, w, prog, color) {
+      roundRect(ctx, x, cy - 3, w, 6, 3);
+      ctx.fillStyle = TRACK;
+      ctx.fill();
+      roundRect(ctx, x, cy - 3, Math.max(6, w * prog), 6, 3);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+
+    // Detail strip under the pipeline: what the current stage is doing
+    function drawMicroStage(ctx, w, h, stepIdx, t, sc) {
+      const bandY = h * 0.72;
+      const innerL = 20;
+      const innerR = w - 20;
+      const innerW = innerR - innerL;
+      const headY = bandY + 28;
+      const cy = bandY + (h - bandY) * 0.66;
+
+      ctx.beginPath();
+      ctx.moveTo(0, bandY);
+      ctx.lineTo(w, bandY);
+      ctx.strokeStyle = LINE;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.font = "500 12px " + SANS;
+      ctx.fillStyle = FAINT;
+      ctx.textAlign = "left";
+      ctx.fillText(lang === "ko" ? "현재 단계 동작" : "Current stage", innerL, headY, innerW * 0.4);
+
+      // When paused (or at step start after click), keep bar filled cleanly rather than empty
+      const prog = playing ? Math.min(1, stepElapsed / (BASE_DURATION / speed)) : 1;
 
       function drawRightStatus(text, color) {
-        ctx.font = "600 10px 'JetBrains Mono', 'Noto Sans KR', monospace";
-        ctx.fillStyle = color;
+        ctx.font = "500 12px " + SANS;
+        ctx.fillStyle = color || INK;
         ctx.textAlign = "right";
-        ctx.fillText(text, innerR, headY, innerW * 0.56);
+        ctx.fillText(text, innerR, headY, innerW * 0.58);
       }
 
       if (stepIdx === 2) {
         // Phase 1: Track-specific survey or PDF extraction
         if (sc.track === "B") {
-          drawRightStatus(lang === "ko" ? "저장소 단독 조사" : "REPO SCAN + SURVEY", "#34D399");
-          const items = lang === "ko"
-            ? [["코드 스캔", VENDOR_COLORS.primary], ["병목 분석", VENDOR_COLORS.ctrl], ["01_recon.md", "#34D399"]]
-            : [["Repo Scan", VENDOR_COLORS.primary], ["Hotspot Profile", VENDOR_COLORS.ctrl], ["01_recon.md", "#34D399"]];
-          drawTriBoxes(ctx, innerL, innerW, cy, t, items, true);
+          drawRightStatus(lang === "ko" ? "저장소 단독 조사" : "Repo scan and survey");
+          drawTriBoxes(ctx, innerL, innerW, cy, t, lang === "ko"
+            ? [["코드 스캔", false], ["병목 분석", false], ["01_recon.md", true]]
+            : [["Repo scan", false], ["Hotspot profile", false], ["01_recon.md", true]], true);
         } else if (sc.track === "D") {
-          drawRightStatus(lang === "ko" ? "주장 4건 원문 대조" : "4 CLAIMS VERIFIED", "#34D399");
-          const items = lang === "ko"
-            ? [["주장 추출", VENDOR_COLORS.primary], ["타사 원문 대조", VENDOR_COLORS.rival], ["01_claims.json", "#34D399"]]
-            : [["Primary Reader", VENDOR_COLORS.primary], ["Cross-Reader", VENDOR_COLORS.rival], ["01_claims.json", "#34D399"]];
-          drawTriBoxes(ctx, innerL, innerW, cy, t, items, true);
+          drawRightStatus(lang === "ko" ? "주장 8건 원문 대조" : "8 claims checked");
+          drawTriBoxes(ctx, innerL, innerW, cy, t, lang === "ko"
+            ? [["주장 추출", false], ["타사 원문 대조", false], ["01_claims.json", true]]
+            : [["Primary reader", false], ["Cross-reader", false], ["01_claims.json", true]], true);
         } else {
-          drawRightStatus(lang === "ko" ? "arXiv / DOI API 확인" : "DOI / arXiv API OK", "#34D399");
-          const items = lang === "ko"
-            ? [["설정된 CLI", VENDOR_COLORS.primary], ["병렬 문헌 조사", VENDOR_COLORS.rival], ["인용 API 검증", "#34D399"]]
-            : [["Configured CLIs", VENDOR_COLORS.primary], ["Parallel Survey", VENDOR_COLORS.rival], ["Citation API", "#34D399"]];
-          drawTriBoxes(ctx, innerL, innerW, cy, t, items, true);
+          drawRightStatus(lang === "ko" ? "arXiv / DOI API 확인" : "DOI / arXiv API ok");
+          drawTriBoxes(ctx, innerL, innerW, cy, t, lang === "ko"
+            ? [["설정된 CLI", false], ["병렬 문헌 조사", false], ["인용 API 검증", false]]
+            : [["Configured CLIs", false], ["Parallel survey", false], ["Citation API", false]], true);
         }
       } else if (stepIdx === 3) {
         // Track D: Claim selection | Track C: Conditional known-theorem gate | Track A & B: Debate
         if (sc.track === "D") {
-          drawRightStatus(lang === "ko" ? "사람 주장 선택" : "HUMAN CLAIM PICK", "#93C5FD");
-          const claims = [["C1", true], ["C2", true], ["C3", false], ["C4", true]];
-          const gap = innerW < 360 ? 6 : 10;
-          const segW = Math.min(110, (innerW - gap * 3) / 4);
-          const totalW = segW * 4 + gap * 3;
-          const startX = bandX + (bandW - totalW) / 2;
+          drawRightStatus(lang === "ko" ? "사람 주장 선택 (전체 8건)" : "Human pick: all 8 claims");
+          const claims = ["C1-C2", "C3-C4", "C5-C6", "C7-C8"];
+          const gap = innerW < 360 ? 6 : 12;
+          const segW = Math.min(116, (innerW - gap * 3) / 4);
+          const startX = innerL + (innerW - (segW * 4 + gap * 3)) / 2;
           claims.forEach(function (c, i) {
             const bx = startX + i * (segW + gap);
-            roundRect(ctx, bx, cy - 13, segW, 26, 6);
-            ctx.fillStyle = c[1] ? "rgba(59, 130, 246, 0.24)" : "rgba(100, 116, 139, 0.16)";
+            roundRect(ctx, bx, cy - 14, segW, 28, 4);
+            ctx.fillStyle = FILL_ON;
             ctx.fill();
-            ctx.strokeStyle = c[1] ? "#60A5FA" : "#475569";
+            ctx.strokeStyle = LINE_HI;
+            ctx.lineWidth = 1;
             ctx.stroke();
-            ctx.fillStyle = c[1] ? "#E0F2FE" : "#64748B";
+            ctx.fillStyle = INK;
             ctx.textAlign = "center";
-            ctx.font = "600 10px 'JetBrains Mono', 'Noto Sans KR', monospace";
-            const suffix = lang === "ko" ? (c[1] ? " 선택" : " 제외") : (c[1] ? " OK" : " SKIP");
-            ctx.fillText(c[0] + suffix, bx + segW / 2, cy + 4, segW - 6);
+            ctx.font = "500 11px " + MONO;
+            ctx.fillText(c + (lang === "ko" ? " 선택" : " ok"), bx + segW / 2, cy + 4, segW - 6);
           });
         } else if (sc.track === "C") {
-          drawRightStatus(lang === "ko" ? "기존 정리 중복 점검" : "KNOWN-RESULT GATE", "#93C5FD");
-          const items = lang === "ko"
-            ? [["조사 결과 확인", VENDOR_COLORS.ctrl], ["새 변형 판정", "#34D399"], ["토론으로 진행", "#93C5FD"]]
-            : [["Check 01_recon", VENDOR_COLORS.ctrl], ["Open Variant", "#34D399"], ["Continue -> P2", "#93C5FD"]];
-          drawTriBoxes(ctx, innerL, innerW, cy, t, items, false);
+          drawRightStatus(lang === "ko" ? "기존 정리 중복 점검" : "Known-result gate");
+          drawTriBoxes(ctx, innerL, innerW, cy, t, lang === "ko"
+            ? [["조사 결과 확인", false], ["새 변형 판정", false], ["토론으로 진행", false]]
+            : [["Check 01_recon", false], ["Open variant", false], ["Continue to P2", false]], false);
         } else {
-          drawRightStatus(lang === "ko" ? "1:1 타사 모델 토론" : "1:1 CROSS-VENDOR DEBATE", "#93C5FD");
+          drawRightStatus(lang === "ko" ? "1:1 타사 모델 토론" : "1:1 cross-vendor debate");
           drawDebatePingPong(ctx, innerL, innerR, innerW, cy, t);
         }
       } else if (stepIdx === 4 && sc.track === "C") {
         // Track C Phase 2 Debate sits at step index 4
-        drawRightStatus(lang === "ko" ? "1:1 정리 변형 토론" : "1:1 THEOREM DEBATE", "#93C5FD");
+        drawRightStatus(lang === "ko" ? "1:1 정리 변형 토론" : "1:1 theorem debate");
         drawDebatePingPong(ctx, innerL, innerR, innerW, cy, t);
       } else if (stepIdx === 5) {
         if (sc.track === "C") {
           // Track C skips Phase 3 pilot & lock_eval
-          drawRightStatus(lang === "ko" ? "트랙 C 생략" : "SKIPPED IN TRACK C", "#FBBF24");
-          roundRect(ctx, innerL, cy - 13, innerW, 26, 6);
-          ctx.fillStyle = "rgba(30, 41, 59, 0.55)";
-          ctx.fill();
+          drawRightStatus(lang === "ko" ? "트랙 C 생략" : "Skipped in Track C", WARN);
+          roundRect(ctx, innerL, cy - 14, innerW, 28, 4);
           ctx.setLineDash([4, 3]);
-          ctx.strokeStyle = "#475569";
+          ctx.strokeStyle = LINE_HI;
+          ctx.lineWidth = 1;
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = "#CBD5E1";
+          ctx.fillStyle = MUTED;
           ctx.textAlign = "center";
-          ctx.font = "500 10px 'JetBrains Mono', 'Noto Sans KR', monospace";
+          ctx.font = "400 11px " + SANS;
           const note = lang === "ko"
             ? "파일럿 잠금 생략: Phase 4 반례 탐색기와 5대 규칙으로 검증"
-            : "No Phase 3 lock: Phase 4 hunter + 5 verdict rules verify each round";
-          ctx.fillText(note, bandX + bandW / 2, cy + 4, innerW - 14);
+            : "No Phase 3 lock: Phase 4 hunter and 5 verdict rules verify each round";
+          ctx.fillText(note, w / 2, cy + 4, innerW - 16);
         } else {
-          // Gate 2: SHA-256 Lock Sweep
-          const lockedTxt = lang === "ko" ? "SHA-256 잠금 완료 (읽기 전용)" : "SHA-256 LOCKED (read-only)";
-          const waitTxt = lang === "ko" ? "채점 파일 해시 검증 중..." : "Verifying evaluation/ hashes...";
-          drawRightStatus(prog > 0.72 ? lockedTxt : waitTxt, "#93C5FD");
-          roundRect(ctx, innerL, cy - 6, innerW, 12, 6);
-          ctx.fillStyle = "#1E293B";
-          ctx.fill();
-          roundRect(ctx, innerL, cy - 6, Math.max(8, innerW * prog), 12, 6);
-          ctx.fillStyle = "#3B82F6";
-          ctx.fill();
+          // Gate 2: SHA-256 lock sweep, green once the hashes are verified
+          const locked = prog > 0.72;
+          const lockedTxt = lang === "ko" ? "SHA-256 잠금 완료 (읽기 전용)" : "SHA-256 locked (read-only)";
+          const waitTxt = lang === "ko" ? "채점 파일 해시 검증 중" : "Verifying evaluation/ hashes";
+          drawRightStatus(locked ? lockedTxt : waitTxt, locked ? PASS : INK);
+          drawBar(ctx, innerL, cy, innerW, prog, locked ? PASS : MUTED);
         }
       } else if (stepIdx === 6) {
         // Main Loop
         let statusLbl, boxes;
         if (sc.track === "C") {
-          statusLbl = lang === "ko" ? "증명 <-> 반박 반복" : "PROVER <-> REFUTER";
+          statusLbl = lang === "ko" ? "증명 <-> 반박 반복" : "Prover <-> refuter";
           boxes = lang === "ko"
             ? ["증명 작성", "4범주 반례 탐색", "반례 0건 통과"]
             : ["Prover proof", "4-probe hunt", "0 counterexamples"];
         } else if (sc.track === "D") {
-          statusLbl = lang === "ko" ? "주장별 시드 재현" : "CLAIM REPRO LOOP";
+          statusLbl = lang === "ko" ? "주장별 시드 재현" : "Claim repro loop";
           boxes = lang === "ko"
             ? ["논문 설정 실행", "다중 시드 채점", "경향/규모 판정"]
-            : ["Paper settings", "Multi-seed score", "Trend & scale"];
+            : ["Paper settings", "Multi-seed score", "Trend and scale"];
         } else {
-          statusLbl = lang === "ko" ? "자율 반복 루프" : "ITERATIVE LOOP";
+          statusLbl = lang === "ko" ? "자율 반복 루프" : "Iterative loop";
           boxes = lang === "ko"
             ? ["코드 수정", "제어기 채점", "채택 / 되돌림"]
-            : ["Agent edits code", "Controller scores", "Keep / Discard"];
+            : ["Agent edits code", "Controller scores", "Keep / discard"];
         }
-        drawRightStatus(statusLbl, "#34D399");
-        const gap = innerW < 360 ? 6 : 10;
+        drawRightStatus(statusLbl);
+        const gap = innerW < 360 ? 6 : 12;
         const segW = (innerW - gap * 2) / 3;
         const subStep = Math.floor((t * 1.4) % 3);
-        const fontPx = innerW < 360 ? 9.5 : 10.5;
         boxes.forEach(function (lbl, i) {
           const bx = innerL + i * (segW + gap);
           const on = subStep === i;
-          roundRect(ctx, bx, cy - 13, segW, 26, 6);
-          ctx.fillStyle = on
-            ? (i === 2 ? "rgba(16, 185, 129, 0.22)" : "rgba(59, 130, 246, 0.22)")
-            : "rgba(30, 41, 59, 0.65)";
+          roundRect(ctx, bx, cy - 14, segW, 28, 4);
+          ctx.fillStyle = on ? FILL_ON : FILL;
           ctx.fill();
-          ctx.strokeStyle = on ? (i === 2 ? "#34D399" : "#60A5FA") : "#334155";
+          ctx.strokeStyle = on ? INK : LINE;
+          ctx.lineWidth = 1;
           ctx.stroke();
-          ctx.fillStyle = on ? "#F8FAFC" : "#94A3B8";
+          ctx.fillStyle = on ? INK : MUTED;
           ctx.textAlign = "center";
-          ctx.font = "500 " + fontPx + "px 'JetBrains Mono', 'Noto Sans KR', monospace";
+          ctx.font = "500 11px " + SANS;
           ctx.fillText(lbl, bx + segW / 2, cy + 4, segW - 8);
         });
       } else if (stepIdx === 8) {
-        // Phase 5: 10 Audit Check LEDs
-        const lit = Math.min(10, Math.floor(prog * 12) + 1);
-        drawRightStatus(lang === "ko" ? (lit + "/10 감사 항목") : (lit + "/10 AUDIT CHECKS"), "#34D399");
-        const r = innerW < 300 ? 7 : 8;
-        const step = (innerW - r * 2 - 4) / 9;
-        for (let i = 0; i < 10; i++) {
+        // Phase 5: audit checks tick off (9 common for A/B/C, 9+1 for Track D)
+        const totalChecks = sc.track === "D" ? 10 : 9;
+        const lit = playing ? Math.min(totalChecks, Math.floor(prog * (totalChecks + 2)) + 1) : totalChecks;
+        drawRightStatus(
+          lang === "ko"
+            ? (lit + "/" + totalChecks + (sc.track === "D" ? " 감사 항목 (공통 9 + D 1)" : " 공통 감사 항목"))
+            : (lit + "/" + totalChecks + (sc.track === "D" ? " audit checks (9 + 1)" : " common audit checks"))
+        );
+        const r = innerW < 300 ? 8 : 10;
+        const step = (innerW - r * 2 - 4) / (totalChecks - 1);
+        for (let i = 0; i < totalChecks; i++) {
           const cx = innerL + r + 2 + i * step;
           const ok = i < lit;
           ctx.beginPath();
           ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.fillStyle = ok ? "rgba(16, 185, 129, 0.28)" : "#1E293B";
+          ctx.fillStyle = FILL;
           ctx.fill();
-          ctx.strokeStyle = ok ? "#34D399" : "#475569";
-          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = ok ? PASS : LINE;
+          ctx.lineWidth = 1.5;
           ctx.stroke();
-          ctx.fillStyle = ok ? "#34D399" : "#64748B";
+          ctx.fillStyle = ok ? PASS : FAINT;
           ctx.textAlign = "center";
-          ctx.font = "600 9px 'JetBrains Mono', monospace";
-          ctx.fillText(String(i + 1), cx, cy + 3.2);
+          ctx.font = "500 11px " + MONO;
+          ctx.fillText(String(i + 1), cx, cy + 4);
         }
       } else {
-        // Generic progress bar for remaining stages
-        const isGate = sc.nodes[stepIdx].gate;
-        drawRightStatus(pickText(sc.steps[stepIdx].status, lang), isGate ? "#93C5FD" : "#CBD5E1");
-        roundRect(ctx, innerL, cy - 5, innerW, 10, 5);
-        ctx.fillStyle = "#1E293B";
-        ctx.fill();
-        roundRect(ctx, innerL, cy - 5, Math.max(8, innerW * prog), 10, 5);
-        ctx.fillStyle = isGate ? "#3B82F6" : "#34D399";
-        ctx.fill();
+        // Plain progress bar for the remaining stages
+        drawRightStatus(pickText(sc.steps[stepIdx].status, lang));
+        drawBar(ctx, innerL, cy, innerW, prog, MUTED);
       }
-
-      ctx.restore();
     }
 
     function drawFrame(now) {
@@ -645,21 +514,11 @@
       const { ctx, w, h } = fitCanvas(canvas);
       ctx.clearRect(0, 0, w, h);
 
-      // Subtle grid
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.05)";
-      ctx.lineWidth = 1;
-      for (let gx = 28; gx < w; gx += 32) {
-        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
-      }
-      for (let gy = 28; gy < h; gy += 32) {
-        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
-      }
-
       const layout = computeLayout(w, h);
       const pos = layout.positions;
       const t = now * 0.001;
 
-      // Draw connections 0->1->2->3->4 -> S-curve -> 5->6->7->8->9
+      // Connections 0->1->2->3->4, a turn down to the second row, then 5->6->7->8->9
       for (let i = 0; i < 9; i++) {
         const a = pos[i], b = pos[i + 1];
         const passed = i < stepIndex;
@@ -675,13 +534,11 @@
           ctx.lineTo(b.x, b.y);
         }
 
-        ctx.strokeStyle = activeEdge
-          ? "#60A5FA"
-          : (passed ? "rgba(52, 211, 153, 0.52)" : "rgba(100, 116, 139, 0.28)");
-        ctx.lineWidth = activeEdge ? 2.6 : 1.7;
+        ctx.strokeStyle = (activeEdge || passed) ? LINE_HI : LINE;
+        ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Traveling glowing packet into active node
+        // Small marker travelling into the active stage
         if (activeEdge && !REDUCED_MOTION) {
           const p = (t * 1.15) % 1;
           let px, py;
@@ -695,28 +552,22 @@
             px = lerp(a.x, b.x, p);
             py = lerp(a.y, b.y, p);
           }
-          const g = ctx.createRadialGradient(px, py, 1, px, py, 10);
-          g.addColorStop(0, "#FFFFFF");
-          g.addColorStop(0.4, "#60A5FA");
-          g.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(px, py, 10, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillStyle = INK;
+          ctx.fillRect(px - 2, py - 2, 4, 4);
         }
       }
 
-      // Self-loop arc under Main Loop (node 6)
+      // Self-loop arc under the main loop (node 6)
       const loopNode = pos[6];
       ctx.beginPath();
-      ctx.arc(loopNode.x, loopNode.y + 20, Math.min(26, layout.boxW * 0.34), 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.strokeStyle = stepIndex === 6 ? "#34D399" : "rgba(100, 116, 139, 0.35)";
-      ctx.lineWidth = stepIndex === 6 ? 2.2 : 1.3;
+      ctx.arc(loopNode.x, loopNode.y + 22, Math.min(26, layout.boxW * 0.34), 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.strokeStyle = stepIndex === 6 ? INK : LINE;
+      ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Draw all 10 nodes & cache hit boxes
+      // Draw all 10 nodes and cache hit boxes
       nodeBoxes = [];
       const boxW = layout.boxW;
       const boxH = layout.boxH;
@@ -735,70 +586,53 @@
         const hitW = Math.max(boxW, 44);
         nodeBoxes.push({ idx: i, x: p.x - hitW / 2, y: p.y - boxH / 2, w: hitW, h: boxH });
 
-        // Active glow
-        if (isActive) {
-          const glowR = boxW * 0.65 + (REDUCED_MOTION ? 0 : Math.sin(t * 4.5) * 4);
-          const glow = ctx.createRadialGradient(p.x, p.y, 6, p.x, p.y, glowR);
-          glow.addColorStop(0, node.gate ? "rgba(59, 130, 246, 0.42)" : "rgba(52, 211, 153, 0.34)");
-          glow.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = glow;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        const stroke = isActive ? INK : ((isDone || isHover) ? LINE_HI : LINE);
 
         if (node.gate) {
           drawDiamond(ctx, p.x, p.y, dr);
-          ctx.fillStyle = isActive ? "#1D4ED8" : (isDone ? "#0F294E" : "#0F172A");
+          ctx.fillStyle = isActive ? FILL_ON : FILL;
           ctx.fill();
-          ctx.strokeStyle = isActive ? "#93C5FD" : (isHover ? "#60A5FA" : "#3B82F6");
-          ctx.lineWidth = isActive ? 2.4 : 1.7;
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = isActive ? 1.5 : 1;
           ctx.stroke();
 
           ctx.textAlign = "center";
-          ctx.font = "700 " + (compact ? 9.5 : 10.5) + "px 'JetBrains Mono', 'Noto Sans KR', monospace";
-          ctx.fillStyle = "#F8FAFC";
-          ctx.fillText(shortTxt, p.x, p.y + 3.5, dr * 1.7);
+          ctx.font = "600 11px " + SANS;
+          ctx.fillStyle = isActive ? INK : MUTED;
+          ctx.fillText(shortTxt, p.x, p.y + 4, dr * 1.7);
 
-          ctx.font = "500 " + (compact ? 9 : 10) + "px 'Inter', 'Noto Sans KR', sans-serif";
-          ctx.fillStyle = isActive ? "#93C5FD" : "#94A3B8";
-          ctx.fillText(subTxt, p.x, p.y + dr + 13, layout.colStep - 4);
+          ctx.font = "400 11px " + SANS;
+          ctx.fillStyle = isActive ? INK : FAINT;
+          ctx.fillText(subTxt, p.x, p.y + dr + 14, layout.colStep - 4);
         } else {
-          roundRect(ctx, p.x - boxW / 2, p.y - boxH / 2, boxW, boxH, 9);
-          ctx.fillStyle = isActive ? "#16233E" : "#0F172A";
+          roundRect(ctx, p.x - boxW / 2, p.y - boxH / 2, boxW, boxH, 8);
+          ctx.fillStyle = isActive ? FILL_ON : FILL;
           ctx.fill();
-          ctx.strokeStyle = isSkipped
-            ? "rgba(100, 116, 139, 0.35)"
-            : (isActive ? "#34D399" : (isDone ? "rgba(52, 211, 153, 0.55)" : (isHover ? "#94A3B8" : "#334155")));
-          ctx.lineWidth = isActive ? 2.2 : 1.4;
+          ctx.strokeStyle = isSkipped ? LINE : stroke;
+          ctx.lineWidth = isActive ? 1.5 : 1;
           if (isSkipped) ctx.setLineDash([4, 3]);
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Top role dots on node
+          // Role marks along the top edge of the stage
           const vCount = node.vendors.length;
-          const dotGap = compact ? 8 : 10;
+          const dotGap = 12;
           node.vendors.forEach(function (vKey, vi) {
             const vx = p.x - ((vCount - 1) * dotGap) / 2 + vi * dotGap;
-            const vy = p.y - boxH / 2 + 8.5;
-            ctx.beginPath();
-            ctx.arc(vx, vy, compact ? 2.6 : 3, 0, Math.PI * 2);
-            ctx.fillStyle = VENDOR_COLORS[vKey] || "#94A3B8";
-            ctx.fill();
+            drawMark(ctx, vKey, vx, p.y - boxH / 2 + 11, isSkipped ? FAINT : (isActive ? INK : MUTED));
           });
 
           ctx.textAlign = "center";
-          ctx.font = "700 " + (compact ? 10 : 11.5) + "px 'Space Grotesk', 'Noto Sans KR', sans-serif";
-          ctx.fillStyle = isSkipped ? "#64748B" : (isActive ? "#FFFFFF" : "#E2E8F0");
-          ctx.fillText(shortTxt, p.x, p.y + 4, boxW - 8);
+          ctx.font = "600 " + (compact ? 11 : 12) + "px " + SANS;
+          ctx.fillStyle = isSkipped ? FAINT : (isActive ? INK : MUTED);
+          ctx.fillText(shortTxt, p.x, p.y + 6, boxW - 8);
 
-          ctx.font = "500 " + (compact ? 8.5 : 9.5) + "px 'JetBrains Mono', 'Noto Sans KR', monospace";
-          ctx.fillStyle = isActive ? "#6EE7B7" : "#64748B";
-          ctx.fillText(subTxt, p.x, p.y + 17, boxW - 8);
+          ctx.font = "400 11px " + SANS;
+          ctx.fillStyle = isActive ? MUTED : FAINT;
+          ctx.fillText(subTxt, p.x, p.y + 20, boxW - 8);
         }
       });
 
-      // Bottom animated stage telemetry strip
       drawMicroStage(ctx, w, h, stepIndex, t, sc);
     }
 
@@ -858,13 +692,12 @@
       setSpeed: function (s) { speed = s; },
       getStep: function () { return stepIndex; },
       getScenarioKey: function () { return scenarioKey; },
-      VENDOR_COLORS: VENDOR_COLORS,
       VENDOR_LABELS: VENDOR_LABELS
     };
   }
 
   window.AR_CANVAS = {
-    createHeroCanvas: createHeroCanvas,
+    createHeroHub: createHeroHub,
     createWorkflowTheater: createWorkflowTheater
   };
 })();

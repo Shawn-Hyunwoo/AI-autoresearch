@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Real runs | AI-autoresearch</title>
+  <meta name="description" content="End-to-end runs produced by AI-autoresearch across Tracks A, B, C, and D with controller-scored tables, cross-vendor audit findings, and numeric report checks.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Real Runs | AI-autoresearch">
+  <meta property="og:description" content="Inspect end-to-end results, cross-vendor audit findings, and GitHub diffs across 5 autonomous research runs.">
+  <meta property="og:url" content="https://shawn-hyunwoo.github.io/AI-autoresearch/demos.html">
+  <meta property="og:image" content="https://shawn-hyunwoo.github.io/AI-autoresearch/workflow.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141B19'/%3E%3Cpolygon points='16,7 25,16 16,25 7,16' fill='%23E9EEEB'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script>(function(){try{if(localStorage.getItem("ar_theme")==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/main.css">
+  <link rel="stylesheet" href="assets/css/demos.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-demo-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="AI-autoresearch Home">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">AI-autoresearch</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="index.html#workflow" data-demo-i18n="nav_workflow">Workflow</a>
+        <a href="index.html#tracks" data-demo-i18n="nav_tracks">Tracks</a>
+        <a href="index.html#safeguards" data-demo-i18n="nav_safeguards">Safeguards</a>
+        <a href="index.html#quickstart" data-demo-i18n="nav_quickstart">Quick start</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="nav-page-pill" href="index.html" data-demo-i18n="hero_back_btn">Overview</a>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang-btn="ko" aria-pressed="false">KO</button>
+        </div>
+        <button type="button" class="theme-btn" id="theme-toggle" aria-pressed="false" aria-label="Switch to dark mode" title="Toggle dark mode">
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+        <a class="btn-gh" href="https://github.com/Shawn-Hyunwoo/AI-autoresearch" target="_blank" rel="noopener noreferrer">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- HEADER SUMMARY -->
+    <section class="demos-hero">
+      <div class="container">
+        <div class="demos-hero-top">
+          <div>
+            <h1 class="demos-title" data-demo-i18n="hero_title">Real runs, audit findings, and outcomes</h1>
+            <p class="demos-sub" data-demo-i18n="hero_sub">
+              All numbers below are grounded in published run logs in AI-autoresearch-demos (ratios are derived from raw tables), including rejected proposals and audit-flagged flaws.
+            </p>
+          </div>
+          <div class="demos-hero-actions">
+            <a class="btn btn-primary" href="https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos" target="_blank" rel="noopener noreferrer" data-demo-i18n="hero_repo_btn">Open runs repository</a>
+          </div>
+        </div>
+
+        <dl class="demos-stats">
+          <div class="dstat">
+            <dt data-demo-i18n="stat_runs_lbl">Completed runs</dt>
+            <dd>5 <span class="metric-sub" data-demo-i18n="stat_runs_sub">All 4 tracks: A (2), B, C, D</span></dd>
+          </div>
+          <div class="dstat">
+            <dt data-demo-i18n="stat_calls_lbl">Total model calls</dt>
+            <dd>89 <span class="metric-sub" data-demo-i18n="stat_calls_sub">45 Claude, 31 Gemini, 13 Codex</span></dd>
+          </div>
+          <div class="dstat">
+            <dt data-demo-i18n="stat_fatal_lbl">Fatal flaws flagged</dt>
+            <dd>6 <span class="metric-sub" data-demo-i18n="stat_fatal_sub">Caught by auditors, all 6 accepted</span></dd>
+          </div>
+          <div class="dstat">
+            <dt data-demo-i18n="stat_fixes_lbl">Report auto-fixes</dt>
+            <dd>14 <span class="metric-sub" data-demo-i18n="stat_fixes_sub">+1 logged unapplied in Track B</span></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- AT-A-GLANCE OVERVIEW TABLE -->
+    <section class="section demos-overview-section">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title" data-demo-i18n="ov_title">Run summary across Tracks A to D</h2>
+          <p class="section-sub" data-demo-i18n="ov_sub">Click any row to jump directly to its scored results table, audit findings, and GitHub artifacts below. Compute time excludes human checkpoint wait.</p>
+        </div>
+
+        <noscript>
+          <div class="wip-banner">
+            <h4>JavaScript is required to load the interactive tables.</h4>
+            <p>You can inspect all 5 published branches, raw score files, audits, and final reports directly on GitHub: <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos">Shawn-Hyunwoo/AI-autoresearch-demos</a>.</p>
+          </div>
+        </noscript>
+
+        <div class="overview-table-wrap">
+          <table class="overview-table">
+            <thead>
+              <tr>
+                <th data-demo-i18n="ov_col_track">Track / Run</th>
+                <th data-demo-i18n="ov_col_result">Key outcome</th>
+                <th data-demo-i18n="ov_col_audit">Fatal flaws</th>
+                <th data-demo-i18n="ov_col_checks">Auto-fixes</th>
+                <th data-demo-i18n="ov_col_cost">Calls / Compute</th>
+                <th class="ov-col-act" aria-label="Action"></th>
+              </tr>
+            </thead>
+            <tbody id="demos-overview-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE RUN DETAIL -->
+    <section class="section demos-detail-section" id="run-detail">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title" data-demo-i18n="det_title">Scored tables, audit findings, and raw files</h2>
+        </div>
+
+        <div class="run-tabs" id="demos-tabs" role="tablist" aria-label="Real runs"></div>
+
+        <article class="run-panel" id="demos-detail-panel" role="tabpanel" aria-live="polite"></article>
+      </div>
+    </section>
+
+    <!-- REPRODUCE CALLOUT -->
+    <section class="section demos-cta-section">
+      <div class="container">
+        <div class="demos-cta-box">
+          <div>
+            <h2 class="demos-cta-title" data-demo-i18n="cta_title">Run this workflow on your own repository</h2>
+            <p class="demos-cta-desc" data-demo-i18n="cta_desc">Start from one research question, approve the locked scoring harness, and review the audited branch diff.</p>
+          </div>
+          <div class="demos-cta-btns">
+            <a class="btn btn-primary" href="index.html#quickstart" data-demo-i18n="cta_start">Go to quick start</a>
+            <a class="btn btn-secondary" href="index.html#workflow" data-demo-i18n="cta_wf">View workflow walkthrough</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark sm" aria-hidden="true"></span>
+        <span class="mono">AI-autoresearch</span>
+        <span class="footer-sep">/</span>
+        <span data-demo-i18n="footer_license">MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="index.html" data-demo-i18n="footer_home">Overview</a>
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos" target="_blank" rel="noopener noreferrer" data-demo-i18n="footer_demos">Runs repo</a>
+        <a href="https://github.com/Shawn-Hyunwoo/AI-autoresearch/blob/main/docs/design_ko.md" target="_blank" rel="noopener noreferrer" data-demo-i18n="footer_design">Design doc (KO)</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="assets/js/demos_data.js"></script>
+  <script src="assets/js/demos_artifacts.js"></script>
+  <script src="assets/js/demos.js"></script>
+</body>
+</html>

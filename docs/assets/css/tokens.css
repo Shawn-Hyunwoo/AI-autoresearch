@@ -1,78 +1,152 @@
-/* AI-autoresearch Blueprint & Control-Room Design Tokens */
+/* AI-autoresearch design tokens (light default, dark via html[data-theme="dark"]).
+   One near-neutral ramp, one pine accent. Green means two things only:
+   the primary action and "verified / pass". */
 
 :root {
-  /* Light Blueprint Surface */
-  --bg: #F8FAFC;
+  /* Surfaces */
+  --bg: #F3F3EF;
   --surface: #FFFFFF;
-  --surface-soft: #F1F5F9;
-  --surface-tint: #EFF6FF;
-  --rule: #E2E8F0;
-  --rule-strong: #CBD5E1;
+  --surface-soft: #EAEAE5;
+  --surface-tint: #E8EEEA;
+  --band-bg: #ECECE7;
+  --header-bg: #F3F3EF;
+  --footer-bg: #ECECE7;
+  --rule: rgba(21, 26, 24, 0.10);
+  --rule-strong: rgba(21, 26, 24, 0.20);
+  --shadow-sm: 0 1px 2px rgba(21, 26, 24, 0.06);
+  --shadow-stage: 0 12px 32px -20px rgba(21, 26, 24, 0.40);
 
-  /* Ink Hierarchy */
-  --ink: #0F172A;
-  --ink-secondary: #334155;
-  --ink-muted: #64748B;
-  --ink-faint: #94A3B8;
+  /* Text roles */
+  --ink: #151A18;
+  --ink-secondary: #454E4A;
+  --ink-muted: #646E69;
 
-  /* Brand Cobalt (aligned with workflow.png human gates & accent bar) */
-  --cobalt: #1D4ED8;
-  --cobalt-bright: #2563EB;
-  --cobalt-light: #3B82F6;
-  --cobalt-soft: #EFF6FF;
-  --cobalt-border: #BFDBFE;
+  /* Accent (pine) */
+  --accent: #1B5240;
+  --accent-hover: #133B2E;
+  --accent-soft: #E3EEE8;
+  --accent-border: #B9D3C6;
+  --btn-primary-bg: #1B5240;
+  --btn-primary-bg-hover: #133B2E;
+  --btn-primary-ink: #FFFFFF;
 
-  /* Dark Control-Room Stage */
-  --stage-bg: #070B14;
-  --stage-surface: #0D1424;
-  --stage-surface-2: #121B2E;
-  --stage-border: #1E293B;
-  --stage-border-hi: #334155;
-  --stage-ink: #F1F5F9;
-  --stage-muted: #94A3B8;
-  --stage-faint: #64748B;
+  /* Selected tab / inverted chip */
+  --tab-active-bg: #151A18;
+  --tab-active-ink: #FFFFFF;
+  --tab-active-badge-bg: rgba(255, 255, 255, 0.16);
+  --tab-active-badge-ink: #FFFFFF;
 
-  /* Semantic Verification Colors */
-  --pass: #059669;
-  --pass-bright: #34D399;
-  --pass-bg: #ECFDF5;
-  --pass-border: #A7F3D0;
-  --pass-dark: rgba(16, 185, 129, 0.14);
+  /* Dark figure panels (workflow figure, charts, code) */
+  --stage-bg: #0F1513;
+  --stage-surface: #141B19;
+  --stage-surface-2: #1D2623;
+  --stage-border: rgba(233, 238, 235, 0.10);
+  --stage-border-hi: rgba(233, 238, 235, 0.20);
+  --stage-ink: #E9EEEB;
+  --stage-muted: #A3AFA9;
+  --stage-faint: #7B8882;
+  --stage-pass: #5CC596;
 
-  --fail: #DC2626;
-  --fail-bright: #F87171;
-  --fail-bg: #FEF2F2;
-  --fail-border: #FECACA;
-  --fail-dark: rgba(239, 68, 68, 0.14);
+  /* Semantic */
+  --pass: #1B6245;
+  --pass-bright: #5CC596;
+  --pass-bg: #E4F1EA;
+  --pass-border: #BBDCCB;
+  --pass-dark: rgba(92, 197, 150, 0.14);
 
-  --warn: #D97706;
-  --warn-bright: #FBBF24;
-  --warn-bg: #FFFBEB;
-  --warn-border: #FDE68A;
-  --warn-dark: rgba(245, 158, 11, 0.15);
+  --fail: #A33329;
+  --fail-bright: #E68176;
+  --fail-bg: #F9EBE9;
+  --fail-border: #ECC5C0;
+  --fail-dark: rgba(230, 129, 118, 0.14);
 
-  /* Vendor & Role Accents */
-  --v-claude: #F59E0B;
-  --v-agy: #38BDF8;
-  --v-codex: #34D399;
-  --v-writer: #A78BFA;
-  --v-critic: #2DD4BF;
-  --v-ctrl: #818CF8;
-  --v-human: #3B82F6;
+  --warn: #85510D;
+  --warn-bright: #DEB05B;
+  --warn-bg: #F7F0E1;
+  --warn-border: #E6D4AE;
+  --warn-dark: rgba(222, 176, 91, 0.14);
 
-  /* Typography */
-  --font-display: 'Space Grotesk', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
-  --font-sans: 'Inter', 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  --callout-title: #85510D;
+  --callout-text: #57370A;
+
+  /* Type */
+  --font-display: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
-  /* Radii */
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 18px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-18: 18px;
+  --fs-h2: clamp(24px, 2.6vw, 30px);
+  --fs-h1: clamp(32px, 4vw, 46px);
+
+  /* Radii: chips 4, controls and inner boxes 8, panels 12 */
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 12px;
   --r-full: 999px;
 
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --t-fast: 120ms;
+  --t-med: 240ms;
+
   /* Layout */
-  --max-w: 1240px;
+  --max-w: 1200px;
   --gutter: clamp(16px, 3vw, 32px);
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0E1211;
+  --surface: #151A19;
+  --surface-soft: #1D2422;
+  --surface-tint: #18211E;
+  --band-bg: #111615;
+  --header-bg: #0E1211;
+  --footer-bg: #0B0E0D;
+  --rule: rgba(233, 238, 235, 0.10);
+  --rule-strong: rgba(233, 238, 235, 0.20);
+  --shadow-sm: none;
+  --shadow-stage: none;
+
+  --ink: #E9EEEB;
+  --ink-secondary: #BCC6C1;
+  --ink-muted: #8F9B95;
+
+  --accent: #86D3AE;
+  --accent-hover: #A2DFC1;
+  --accent-soft: #18261F;
+  --accent-border: rgba(134, 211, 174, 0.28);
+  --btn-primary-bg: #E9EEEB;
+  --btn-primary-bg-hover: #FFFFFF;
+  --btn-primary-ink: #0E1211;
+
+  --tab-active-bg: #E9EEEB;
+  --tab-active-ink: #0E1211;
+  --tab-active-badge-bg: rgba(14, 18, 17, 0.14);
+  --tab-active-badge-ink: #0E1211;
+
+  --stage-bg: #0A0D0C;
+  --stage-surface: #111615;
+  --stage-surface-2: #1A211F;
+
+  --pass: #7BD3A9;
+  --pass-bg: #14261E;
+  --pass-border: rgba(92, 197, 150, 0.30);
+
+  --fail: #F29990;
+  --fail-bg: #2C1917;
+  --fail-border: rgba(230, 129, 118, 0.30);
+
+  --warn: #E8BF73;
+  --warn-bg: #292113;
+  --warn-border: rgba(222, 176, 91, 0.30);
+
+  --callout-title: #E8BF73;
+  --callout-text: #DFCFAB;
 }

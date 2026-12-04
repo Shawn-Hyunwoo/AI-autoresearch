@@ -105,12 +105,25 @@
     }
   }
 
+  const SCENARIO_DEMO_HASH = {
+    A_mc: "#track-a-general",
+    A_quantum: "#track-a-quantum",
+    B: "#track-b-spmv",
+    C: "#track-c-theorem",
+    D: "#track-d-repro"
+  };
+
   function renderScenarioHeader() {
-    const sc = window.AR_SCENARIOS[currentScenarioKey()];
+    const key = currentScenarioKey();
+    const sc = window.AR_SCENARIOS[key];
     const tagEl = document.getElementById("scenario-tag");
     const qEl = document.getElementById("scenario-question");
+    const linkEl = document.getElementById("scenario-run-link");
     if (tagEl) tagEl.textContent = pickText(sc.tag);
     if (qEl) qEl.textContent = pickText(sc.question);
+    if (linkEl && SCENARIO_DEMO_HASH[key]) {
+      linkEl.setAttribute("href", "demos.html" + SCENARIO_DEMO_HASH[key]);
+    }
 
     const subSwitch = document.getElementById("track-a-subswitch");
     if (subSwitch) subSwitch.hidden = currentTrack !== "A";
@@ -190,10 +203,9 @@
     const vendorsEl = document.getElementById("ins-vendors");
     if (vendorsEl && theater) {
       vendorsEl.innerHTML = node.vendors.map(function (vKey) {
-        const col = theater.VENDOR_COLORS[vKey] || "#94A3B8";
         const entry = theater.VENDOR_LABELS[vKey];
         const lbl = entry ? pickText(entry) : vKey;
-        return '<span class="v-chip"><i class="leg-dot" style="background:' + col + '"></i>' + lbl + "</span>";
+        return '<span class="v-chip"><i class="mark mark-' + vKey + '" aria-hidden="true"></i>' + lbl + "</span>";
       }).join("");
     }
 
@@ -209,7 +221,7 @@
     const stEl = document.getElementById("ins-status");
     if (stEl) {
       stEl.textContent = pickText(step.status);
-      stEl.className = "artifact-status mono " + (step.statusKind || "st-pass");
+      stEl.className = "artifact-status " + (step.statusKind || "st-pass");
     }
 
     const codeEl = document.getElementById("ins-code");
@@ -234,6 +246,8 @@
       tab.classList.toggle("is-active", active);
       tab.setAttribute("aria-selected", active ? "true" : "false");
     });
+    const panel = document.getElementById("wf-tabpanel");
+    if (panel) panel.setAttribute("aria-labelledby", "tab-track-" + track);
     renderScenarioHeader();
     renderScrubber();
     if (theater) {
@@ -245,26 +259,8 @@
     }
   }
 
-  function setupLiveReload() {
-    const host = window.location.hostname;
-    if (host !== "localhost" && host !== "127.0.0.1") return;
-    let lastStamp = null;
-    setInterval(function () {
-      fetch("/__livereload", { cache: "no-store" })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (data) {
-          if (!data || !data.stamp) return;
-          if (lastStamp && lastStamp !== data.stamp) {
-            window.location.reload();
-          }
-          lastStamp = data.stamp;
-        })
-        .catch(function () {});
-    }, 1000);
-  }
-
   function init() {
-    heroCtrl = window.AR_CANVAS.createHeroCanvas();
+    heroCtrl = window.AR_CANVAS.createHeroHub();
 
     let lastRenderedStep = -1;
     theater = window.AR_CANVAS.createWorkflowTheater(
@@ -288,8 +284,33 @@
         currentLang = btn.getAttribute("data-lang-btn");
         localStorage.setItem("ar_lang", currentLang);
         applyI18n();
+        syncThemeBtn();
       });
     });
+
+    function syncThemeBtn() {
+      const tbtn = document.getElementById("theme-toggle");
+      if (!tbtn) return;
+      const dark = document.documentElement.getAttribute("data-theme") === "dark";
+      tbtn.setAttribute("aria-pressed", dark ? "true" : "false");
+      const lbl = currentLang === "ko"
+        ? (dark ? "라이트 모드로 전환" : "다크 모드로 전환")
+        : (dark ? "Switch to light mode" : "Switch to dark mode");
+      tbtn.setAttribute("aria-label", lbl);
+      tbtn.setAttribute("title", lbl);
+    }
+
+    const themeBtn = document.getElementById("theme-toggle");
+    if (themeBtn) {
+      themeBtn.addEventListener("click", function () {
+        const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        if (next === "dark") document.documentElement.setAttribute("data-theme", "dark");
+        else document.documentElement.removeAttribute("data-theme");
+        try { localStorage.setItem("ar_theme", next); } catch (e) {}
+        syncThemeBtn();
+      });
+    }
+    syncThemeBtn();
 
     // Track tabs
     document.querySelectorAll(".track-tab").forEach(function (tab) {
@@ -345,13 +366,6 @@
       });
     }
 
-    // Track card "View in workflow" buttons
-    document.querySelectorAll("[data-jump-track]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        selectTrack(btn.getAttribute("data-jump-track"), true);
-      });
-    });
-
     // Copy buttons with real fallback & failure feedback
     document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -371,7 +385,6 @@
     });
 
     applyI18n();
-    setupLiveReload();
   }
 
   if (document.readyState === "loading") {
