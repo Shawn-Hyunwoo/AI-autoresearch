@@ -13,7 +13,7 @@
 자율 연구 도구입니다. 연구 질문 하나를 주면 여러 언어 모델(Claude, Gemini 계열 `agy`, Codex)이 선행연구 조사, 아이디어 토론, 파일럿, 본 실험이나 증명, 교차 감사, 보고서 작성까지 차례로 해 나갑니다. 트랙 A·C의 선행연구는 세 벤더가 따로 조사한 뒤 합치고, 인용한 논문이 실제로 있는지 직접 조회합니다. 아이디어 토론에서는 제안하는 모델과 비평하는 모델이 1:1로 여러 회차 주고받습니다. 사람은 처음에 계획서를 정하고, 중간의 몇 군데 확인 단계에서만 답합니다. 설계 전체는 [docs/design_ko.md](docs/design_ko.md)에 있습니다.
 
 연구 목적에 따라 네 갈래(트랙)로 나뉘고, 한 번 실행할 때 트랙 하나를 고릅니다.
-- 트랙 A: 새 모델, 방법, 분석이 실제로 쓸모 있는지 기준선과 비교해 확인합니다. 양자 방법이면 고전적으로 흉내 낸 기준선, 자원량, 노이즈 아래 결과까지 봅니다.
+- 트랙 A: 새 모델, 방법, 분석이 실제로 쓸모 있는지 기준선과 비교해 확인합니다. 문헌 조사 뒤 사전 현상 진단으로 기준선 실패 원인을 실측하고, 주장 구조(효용, 메커니즘, 작동 경계)를 세운 뒤 1막 검증, 중간 연구 리뷰 및 피벗, 2막 심화로 이어 갑니다. 양자 방법은 고전적으로 흉내 낸 기준선과 자원량을 보며, 노이즈와 유한 샷 검증은 연구 목적과 주장에 따라 조건부로 적용합니다.
 - 트랙 B: 코드, 시뮬레이터, 알고리즘을 정확도를 지키면서 더 빠르게 만듭니다.
 - 트랙 C: 새 정리를 증명하고, 다른 모델이 그 증명을 반박하며 수치로 반례를 찾습니다.
 - 트랙 D: 프로젝트 폴더에 넣어 둔 논문의 결과를 다시 돌려, 논문이 주장한 경향과 크기 수준이 맞는지 주장마다 판정합니다. 재현되지 않은 주장은 저자에게 물어볼 것을 정리해 줍니다.
@@ -107,8 +107,9 @@ defaults.yaml이 없으면 같은 프로젝트의 직전 계획서를, 그것도
    python ~/autoresearch/run_research.py --spec ~/autoresearch_runs/<프로젝트>/<run_id>/00_spec.md
    ```
    `Ctrl-b d`로 빠져나와도 계속 돕니다.
-3. 멈추는 곳은 세 군데이고, `tmux attach -t research`로 들어가 답합니다.
+3. 멈추는 확인 단계는 아래와 같고, `tmux attach -t research`로 들어가 답합니다.
    - 파일럿 뒤 채점 코드 확인 (트랙 A/B/D): 타사 사전 감사 확인 후 Enter 또는 `y` = 잠그고 진행(치명 지적 시 `y` 필수), `q` = 종료, 한글 문장 = 그대로 채점 코드 수정
+   - 트랙 A 본 실험 1막 뒤 중간 연구 미팅 (`mid_review_gate: ask` 기본): 타사 연구 디렉터의 1막 진단과 2막 제안(피벗 또는 심화)을 보고 Enter 또는 `y` = 제안대로 2막 진행, `done` = 지금 결과로 최종 시험, `q` = 종료, 한글 문장 = 2막 방향 직접 지시 (`mid_review_gate: auto`면 자동 진행)
    - 트랙 D에서 논문의 주장 목록이 나온 뒤: Enter = 모두 재현, `C1,C3` = 고른 것만, `q` = 종료
    - 트랙 C에서 문헌 조사가 계획서의 정리를 이미 증명됐거나 반증된 결과로 판정했을 때: Enter = 더 일반적이거나 강한 변형으로 계속, `q` = 종료
    - 트랙 C에서 논리와 반례는 통과했지만 반박 모델과 의견이 갈린 점이 남았을 때: Enter = 감사 진행, `q` = 폐기
@@ -135,7 +136,7 @@ MIT 라이선스입니다. 저작권 표시만 유지하면 누구나 쓰고, �
 A tool for autonomous research. Given one research question, several language models (Claude, the Gemini-based `agy`, and Codex) carry it through a literature and repository survey (for tracks A and C, three vendors search separately and every cited arXiv ID and DOI is looked up), idea debates (each proposing model argues with one critic over several rounds), a pilot, the main experiment or proof, a cross-vendor audit, and a final report. A person writes the spec at the start and only confirms at a few checkpoints. The full design (in Korean) is in [docs/design_ko.md](docs/design_ko.md).
 
 There are four tracks, and each run uses one:
-- Track A: show that a new model, method or analysis is actually useful, against baselines. For a quantum method it also checks a classical simulation baseline, resource counts and results under noise.
+- Track A: show that a new model, method or analysis is actually useful against strong baselines. It runs an empirical diagnostic probe before ideation, builds an explicit claim tree (utility, mechanism, operating boundary), and runs a two-act main loop with a cross-vendor mid-run research review and pivot checkpoint. For quantum methods, it checks classical emulation baselines and resource counts, while applying finite-shot and noise stress tests conditionally based on whether the research question targets NISQ or ideal-regime principles.
 - Track B: make code, simulators, or algorithms faster without breaking accuracy.
 - Track C: prove a new theorem while another model attacks the proof and searches for numerical counterexamples.
 - Track D: reproduce the results of a paper you put in the project folder, judging each claim by whether its trend and order of magnitude hold. For claims that do not reproduce, it lists questions to ask the authors.
@@ -227,8 +228,9 @@ Without defaults.yaml, `/research-spec` uses the latest previous spec of the sam
    python ~/autoresearch/run_research.py --spec ~/autoresearch_runs/<project>/<run_id>/00_spec.md
    ```
    Detach with `Ctrl-b d`; it keeps running.
-3. It stops at three places. Attach with `tmux attach -t research` and answer:
+3. Interactive checkpoints pause as below. Attach with `tmux attach -t research` and answer:
    - after the pilot, to check the scoring code (tracks A/B/D): review the pre-lock rival audit, then Enter or `y` = lock and continue (`y` required on `BLOCK`), `q` = stop, any sentence = edit the scoring code as told
+   - in track A, after Act 1 of the main loop (`mid_review_gate: ask` by default): review the rival Research Director's diagnosis and Act 2 plan (pivot or deepen), then Enter or `y` = proceed as proposed, `done` = finish now and run final holdout test, `q` = stop, any sentence = custom Act 2 direction (set `mid_review_gate: auto` for unattended runs)
    - in track D, after the claims are extracted from the paper: Enter = reproduce all, `C1,C3` = only these, `q` = stop
    - in track C, when the literature survey finds the spec's theorem already proven or disproven: Enter = continue with a more general or stronger variant, `q` = stop
    - in track C, when logic and counterexample checks pass but the refuter still disagrees on generality: Enter = go to the audit, `q` = discard

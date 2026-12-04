@@ -37,6 +37,8 @@ budget:                           # 쓰는 트랙의 항목만 있으면 된다.
   seeds: 3                        # (트랙 A/D) 시도마다 run.sh를 AR_SEED=0..seeds-1로 돌려 평균과 표준오차를 낸다
   seed_parallel: off              # (트랙 A/D) auto면 시드 0을 혼자 돌려 RAM과 GPU 메모리를 재고, 여유가 되면 남은 시드를
                                   #   동시에 돌린다. 동시 실행이 죽은 시드는 혼자 다시 돌린다. build_cmd가 있으면 꺼진다
+  diagnostic: true                # (트랙 A, 선택, 기본 true) 문헌 조사 직후 소규모 사전 현상 진단으로 기준선 실패 원인을 먼저 실측한다
+  mid_review_gate: "ask"          # (트랙 A, 선택, 기본 "ask") 1막 뒤 중간 연구 리뷰 및 피벗 게이트: "ask"(사람 확인 대기) | "auto"(AI 디렉터 판정대로 자동 진행) | "off"(생략)
   bench_rounds: 3                 # (트랙 B) 수정 전과 수정 후를 번갈아 잴 횟수. 중앙값으로 비교한다
   call_timeout_min: null          # 모델 호출 한 번의 시간 제한(분). null이면 제한 없음
   run_timeout_min: null           # (트랙 A/B/D) 실험 스크립트 1회의 시간 상한(분). 넘기면 끊고 비정상 종료로 처리. null이면 상한 없음
@@ -47,8 +49,9 @@ stages:                           # 단계별 모델 배정. 쓰는 트랙의 �
   phase1_recon:
     slots:                        # role마다 prompts/phase1_<role>.md
       - {provider: claude, model: opus, effort: medium, role: repo_scan}
-      - {provider: claude, model: fable, effort: high, role: lit_search}   # 트랙 A·C: 세 벤더가 따로 조사한 것을 합치고
+      - {provider: claude, model: fable, effort: high, role: lit_search}   # 트랙 A, C: 세 벤더가 따로 조사한 것을 합치고
                                                                         #   검증한다. 트랙 B: 혼자 조사한다
+  # phase1_diagnostic: {provider: claude, model: opus, effort: high}    # (트랙 A, 선택) 사전 현상 진단 모델. 생략하면 phase4_track_a.experimenter 사용
   phase2_ideation:
     divergers:                    # 아이디어를 내는 모델. 같은 모델을 여러 줄 넣을 때는 lens로 관점을 나눈다
       - {provider: claude, model: fable, effort: high, lens: "이론·수학 구조 관점"}
@@ -66,6 +69,7 @@ stages:                           # 단계별 모델 배정. 쓰는 트랙의 �
   crash_repair: {provider: claude, model: opus, effort: high}
   phase4_track_a:
     experimenter: {provider: claude, model: opus, effort: xhigh}
+    # director: {provider: agy, model: neon, effort: high}      # (선택) 중간 연구 리뷰와 실패 돌파 자문 모델. 생략하면 experimenter 및 감사자와 겹치지 않는 타 계열 슬롯을 우선 선택하고, 3벤더 표준 구성에서는 감사자 중 한도 없는 슬롯으로 폴백하며 감사 보고에 겹침을 명시
   phase4_track_b:
     worker: {provider: claude, model: opus, effort: high}
     unstuck_peer: {provider: agy, model: neon, effort: xhigh}

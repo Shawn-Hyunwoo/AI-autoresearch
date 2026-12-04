@@ -49,6 +49,7 @@ SELFTEST = OUT / "03_pilot" / "_selftest_hidden"   # builder가 자기 점검에
 MAIN = OUT / "04_main"
 BRANCH = f"autoresearch/{RUN_ID}"
 STATE_PATH = RUN / "state.json"             # 클론 밖에 둔다
+PROMPTS_SNAP = RUN / "prompts"              # 실행 시작 시 복사한 프롬프트 스냅샷 (실행 중 도구 수정과 섞이지 않게)
 PY = str(VENV / "bin" / "python")
 
 # ---- 계획서와 설정: 벤더를 어떻게 부르는지는 providers.yaml, 무엇을 얼마나 부를지는 계획서에만 있다 (겹치지 않음)
@@ -140,6 +141,11 @@ if AUDIT.get("checker") and kin(AUDIT["checker"]) == kin(AUDIT["reporter"]):
     raise SystemExit(f"phase5_audit checker and reporter must use different {UNIT}s")
 if "phase3_pilot" in STAGES and STAGES["phase3_pilot"].get("auditor") and kin(STAGES["phase3_pilot"]["auditor"]) == kin(STAGES["phase3_pilot"]["builder"]):
     raise SystemExit(f"phase3_pilot auditor and builder must use different {UNIT}s")
+if "A" in TRACKS and STAGES["phase4_track_a"].get("director") and kin(STAGES["phase4_track_a"]["director"]) == kin(STAGES["phase4_track_a"]["experimenter"]):
+    raise SystemExit(f"phase4_track_a director and experimenter must use different {UNIT}s")
+MID_REVIEW_GATE = str(BUDGET.get("mid_review_gate") or "ask").strip().lower()
+if "A" in TRACKS and MID_REVIEW_GATE not in ("ask", "auto", "off"):
+    raise SystemExit(f"budget.mid_review_gate must be 'ask', 'auto', or 'off' (got: {BUDGET.get('mid_review_gate')!r})")
 LIMITS = BUDGET["run_limits"]
 CONTRACT = CFG.get("evaluation_contract") or {}
 DIRECTION = CONTRACT.get("direction", "higher_is_better")
@@ -214,10 +220,15 @@ SEED_PAR = BUDGET.get("seed_parallel") == "auto" and not CFG.get("build_cmd") an
 LESSONS = RUN.parent / "lessons.md"           # 같은 프로젝트의 실행들이 함께 쓰는 교훈 파일. 사람이 고치거나 지워도 된다
 for a in ADAPT:
     print(f"[Notice] {a}", flush=True)
+def _prompts_dir():
+    return PROMPTS_SNAP if PROMPTS_SNAP.is_dir() else TOOL / "prompts"
+
+
 LANG = str(CFG.get("language") or "en").strip().lower()
 llm.setup(PROV, LIMITS, STATE, save_state, {
     "out_dir": OUT, "eval_dir": EVAL, "branch": BRANCH, "venv": VENV, "language": LANG,
-    "locked": ", ".join(visible_locks()) or "none yet"}, RUN / "llm_logs", TIMEOUT * 60 if TIMEOUT else None)
+    "locked": ", ".join(visible_locks()) or "none yet"}, RUN / "llm_logs",
+    TIMEOUT * 60 if TIMEOUT else None, prompts_dir=_prompts_dir())
 
 
 # ---- 공통 도구
@@ -314,7 +325,10 @@ def tail(p, n=40):
 
 
 def prompt(name, **kw):
-    return llm.fill((TOOL / "prompts" / name).read_text(), kw)
+    p = _prompts_dir() / name
+    if not p.exists():
+        p = TOOL / "prompts" / name
+    return llm.fill(p.read_text(), kw)
 
 
 def last_json(text):
@@ -364,14 +378,20 @@ def slot(key, default):
     return STATE["slots"].get(key, default)
 
 
-def agent(key, default, body, out_file, mode, human=False, env=None, session=None, meta=None):
+def agent(key, default, body, out_file, mode, human=False, env=None, session=None, meta=None, timeout_s=None):
     return llm.call(slot(key, default), body, out_file, mode=mode, cwd=REPO, env=env or ENV, human=human,
-                    session=session, meta=meta)
+                    session=session, meta=meta, timeout_s=timeout_s)
 
 
 SELECT_SCHEMA = ('```json\n{"sota_baselines": [{"id": "BASE_1", "name": "...", "kind": "classical|quantum", "source": "..."}],\n'
-                 ' "selected_candidates": [{"id": "D1_A", "title": "...", "mechanism": "...", "quantum_rationale": "(양자 후보만)", '
-                 '"pilot_setup": "...", "kill_if": "...", "rank_reason": "..."}],\n "dropped_candidates": [{"id": "D2_A", "reason": "..."}]}\n```')
+                 ' "claim_tree": {"H1_utility": "...", "H2_mechanism": "...", "H3_boundary": "..."},\n'
+                 ' "selected_candidates": [{"id": "D1_A", "title": "...", "target_claim": "(트랙 A만)", "mechanism": "...", '
+                 '"quantum_rationale": "(양자 후보만)", "pilot_setup": "...", "kill_if": "...", "rank_reason": "..."}],\n'
+                 ' "dropped_candidates": [{"id": "D2_A", "reason": "..."}]}\n```')
+MID_REVIEW_SCHEMA = ('```json\n{"verdict": "pivot|deepen|ready", "message_level": "poc_only|promising_incomplete|strong", '
+                     '"diagnosis": "...", "act2_focus": "...", '
+                     '"new_candidates": [{"id": "P2_A", "title": "...", "mechanism": "...", "fixes_failure": "...", "kill_if": "..."}], '
+                     '"crucial_experiments": ["..."]}\n```')
 VERDICT_SCHEMA = '출력 마지막 줄에 JSON 한 줄: {"logic_sound": true, "scope_realistic": true, "non_trivial": true, "fatal_flaws": []}'
 CRITIC_SCHEMA = ('```json\n{"verdicts": [{"id": "D1_A", "verdict": "accept|revise|reject", "reason": "...", '
                  '"request": "revise일 때만"}]}\n```')
@@ -413,10 +433,26 @@ def parse_critique(final):
     return parse
 
 
+def _is_na(val):
+    s = str(val or "").strip().lower()
+    return not s or s.startswith(("n/a", "na ", "na(", "none", "해당 없음", "해당없음"))
+
+
 def parse_selection(text):
     j = block_json(text)
     if not isinstance(j.get("selected_candidates"), list):
         raise ValueError("selected_candidates 배열이 없음")
+    if "A" in TRACKS and j["selected_candidates"]:
+        ct = j.get("claim_tree")
+        if not isinstance(ct, dict):
+            raise ValueError("트랙 A는 claim_tree 객체(H1_utility, H2_mechanism, H3_boundary)가 필요함")
+        if _is_na(ct.get("H1_utility")):
+            raise ValueError("claim_tree.H1_utility가 비어 있거나 N/A임")
+        if not isinstance(ct.get("H2_mechanism"), str) or not ct["H2_mechanism"].strip() \
+                or not isinstance(ct.get("H3_boundary"), str) or not ct["H3_boundary"].strip():
+            raise ValueError("claim_tree.H2_mechanism과 H3_boundary를 문자열로 채워야 함 (해당 없으면 'N/A (사유)')")
+        if _is_na(ct.get("H2_mechanism")) and _is_na(ct.get("H3_boundary")):
+            raise ValueError("claim_tree.H2_mechanism과 H3_boundary 중 최소 하나는 실질적인 검증 축이어야 함")
     return j
 
 
@@ -427,9 +463,22 @@ def parse_verdict(text):
     return j
 
 
-def agent_json(key, default, body, out_file, mode, parse, schema, session=None, meta=None):
+def parse_mid_review(text):
+    j = block_json(text)
+    v = str(j.get("verdict") or "").strip().lower()
+    if v not in ("pivot", "deepen", "ready"):
+        raise ValueError("mid_review verdict는 pivot, deepen, ready 중 하나여야 함")
+    j["verdict"] = v
+    if not isinstance(j.get("new_candidates"), list):
+        j["new_candidates"] = []
+    if not isinstance(j.get("crucial_experiments"), list):
+        j["crucial_experiments"] = []
+    return j
+
+
+def agent_json(key, default, body, out_file, mode, parse, schema, session=None, meta=None, human=False):
     # 정해진 JSON 형식이 틀리면 같은 모델에게 형식만 고쳐 다시 내라고 한 번 요청한다. 두 번째도 틀리면 ValueError
-    text = agent(key, default, body, out_file, mode, session=session, meta=meta)
+    text = agent(key, default, body, out_file, mode, human=human, session=session, meta=meta)
     try:
         return text, parse(text)
     except ValueError:
@@ -856,6 +905,9 @@ def phase_workspace():
     OUT.mkdir(parents=True, exist_ok=True)
     shutil.copy2(SPEC_PATH, OUT / "00_spec.md")
     shutil.copy2(PROV_PATH, OUT / "providers.yaml")   # 이번 실행 때의 벤더 호출 규격 기록
+    if not PROMPTS_SNAP.exists():                     # 실행 중 도구 프롬프트를 고쳐도 이 실행에 섞이지 않게 스냅샷 고정
+        shutil.copytree(TOOL / "prompts", PROMPTS_SNAP)
+        llm.PROMPTS = PROMPTS_SNAP
     if not VENV.exists():
         sh([base_python(CFG["base_env"]), "-m", "venv", "--system-site-packages", str(VENV)], cwd=RUN)
         for c in CFG.get("setup_cmds") or []:
@@ -992,6 +1044,43 @@ def phase_recon():
     (OUT / "01_recon.md").write_text("\n\n".join(parts))
 
 
+def phase_diagnostic():
+    # 트랙 A 전용 사전 현상 진단: 아이디어 토론 전에 기존 코드나 최소 기준선으로 실패 원인과 오차 구조를 실측한다.
+    # 이미 ideation이나 pilot이 끝난 이전 실행을 --resume할 때와 budget.diagnostic: false일 때는 건너뛴다.
+    if "ideation" in STATE["done"] or "pilot" in STATE["done"]:
+        return
+    if BUDGET.get("diagnostic") is False:
+        return
+    diag_dir = OUT / "01_diagnostic"
+    diag_dir.mkdir(parents=True, exist_ok=True)
+    dslot = STAGES.get("phase1_diagnostic") or STAGES["phase4_track_a"]["experimenter"]
+    diag_timeout_min = max(15, min(25, int(RUN_TIMEOUT))) if RUN_TIMEOUT else 15
+    if TIMEOUT is not None:
+        diag_timeout_min = min(diag_timeout_min, max(1, int(TIMEOUT)))
+    bmin = max(2, min(10, diag_timeout_min // 2))
+    banner = ("> [Controller Note] Preliminary unscored diagnostic probe (single-seed exploratory check, not evaluated by the locked harness). "
+              "Treat findings as hypothesis and regime guidance; verify all claims in the pilot and main loop.\n\n")
+    git("checkout", "-q", BRANCH)
+    git("reset", "--hard", STATE["base_commit"])
+    git("clean", "-fd")
+    try:
+        text = agent("diagnostic", dslot, prompt(
+            "phase1_diagnostic.md", spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
+            lessons=past_lessons(), diag_dir=diag_dir, budget_min=bmin),
+            OUT / "01_diagnostic.md", "full", env=ENV, timeout_s=diag_timeout_min * 60)
+        body = text.strip() or "Diagnostic probe returned empty output; proceeding to ideation."
+        (OUT / "01_diagnostic.md").write_text(banner + body + "\n")
+    except Exception as e:
+        msg = f"Diagnostic probe failed ({e}); proceeding to ideation without empirical diagnosis.\n"
+        print(f"  [Diagnostic] {msg.strip()}", flush=True)
+        (OUT / "01_diagnostic.md").write_text(banner + msg)
+    finally:
+        # 진단 중 작업 트리에 생긴 임시 파일은 지우고, git 제외 경로 아래의 01_diagnostic 산출물만 남긴다
+        git("checkout", "-q", BRANCH)
+        git("reset", "--hard", STATE["base_commit"])
+        git("clean", "-fd")
+
+
 # ---- 트랙 D: 논문 읽기 → 재현할 주장 고르기 (아이디어 토론 대신)
 CLAIMS_SCHEMA = ('```json\n{"claims": [{"id": "C1", "where": "표 2, 3행", "claim": "...", "paper_value": "...", '
                  '"trend": "...", "settings": "...", "missing": ["..."], "cost": "..."}]}\n```')
@@ -1096,6 +1185,17 @@ def write_lessons():
               if not x.startswith(("Reproduced", "재현됨"))]
     if STATE["status"] == "STOPPED" and STATE["phase"] != "final":
         lines.append(f"- Stopped ({STATE['phase']}): {STATE.get('stop_reason', '')[:300]}")
+    if (MAIN / "mid_review.json").exists():
+        try:
+            mr = json.loads((MAIN / "mid_review.json").read_text())
+            if mr.get("diagnosis"):
+                lines.append(f"- Mid-run review ({mr.get('verdict', '?')}): {str(mr['diagnosis'])[:240]}")
+        except (json.JSONDecodeError, OSError):
+            pass
+    mech_lines = [m[1].strip() for ln in read(MAIN / "notes.md").splitlines()
+                  if "[keep]" in ln and (m := re.search(r"\|\s*mechanism:\s*(.+)$", ln))]
+    for ml in mech_lines[-4:]:
+        lines.append(f"- Verified mechanism: {ml[:240]}")
     rep = read(OUT / "06_report.md")
     m = re.search(r"^##\s*1\.[^\n]*\n(.*?)(?=^##\s|\Z)", rep, re.S | re.M)
     if m:                                                # 정상 실행으로 입증·반증된 결론도 다음 실행에 남긴다
@@ -1118,16 +1218,17 @@ def debate_turn(t, r, R, st, recon, d):
     i, final = t["n"], r == R
     dslot, cslot = st["divergers"][i - 1], st["critics"][t["critic"]]
     rule = "이번이 마지막 판정이다. revise는 쓸 수 없다. 완벽하지 않아도 지금 내용으로 accept나 reject를 정한다." if final else ""
+    diag = read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략 또는 해당 없음)")
     if r == 1:
         body = prompt("phase2_diverge.md", n=i, track=",".join(TRACKS), lens=dslot.get("lens", "자유"), spec=SPEC_TEXT,
-                      recon=recon, max_rounds=R, lessons=past_lessons())
+                      recon=recon, diagnostic=diag, max_rounds=R, lessons=past_lessons())
     else:
         body = prompt("phase2_revise.md", round=r, max_rounds=R, critique=read(d / f"t{i:02d}_r{r - 1}_critic.md"),
                       last=" 이번 답 뒤의 판정이 마지막이고, 그때는 보완 요청 없이 채택이나 탈락으로 끝난다." if final else "")
     reply = agent(f"ideation_d{i}", dslot, body, d / f"t{i:02d}_r{r}_diverger.md", "readonly", session=t["dsess"])
     if r == 1:
-        cbody = prompt("phase2_critic.md", spec=SPEC_TEXT, recon=recon, ideas=reply, max_rounds=R, final_rule=rule,
-                       lessons=past_lessons())
+        cbody = prompt("phase2_critic.md", spec=SPEC_TEXT, recon=recon, diagnostic=diag, ideas=reply, max_rounds=R,
+                       final_rule=rule, lessons=past_lessons())
     else:
         cbody = prompt("phase2_recritic.md", round=r, max_rounds=R, reply=reply, final_rule=rule,
                        open_ids=", ".join(k for k, v in t["verdicts"].items() if v["verdict"] == "revise"))
@@ -1187,7 +1288,8 @@ def phase_ideation():
         save_state()
     logs = "\n\n".join(debate_log(t, d, I["round"]) for t in I["threads"])
     (d / "debates.md").write_text(logs)
-    _, sel = agent_json("selector", st["selector"], prompt("phase2_select.md", spec=SPEC_TEXT, recon=recon, debates=logs),
+    diag = read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략 또는 해당 없음)")
+    _, sel = agent_json("selector", st["selector"], prompt("phase2_select.md", spec=SPEC_TEXT, recon=recon, diagnostic=diag, debates=logs),
                         d / "selector.md", "readonly", parse_selection, SELECT_SCHEMA)
     (d / "02_selected.json").write_text(json.dumps(sel, ensure_ascii=False, indent=2))
     if not sel.get("selected_candidates"):   # 토론을 처음부터 다시 하지 않는다. 사유를 보고 계획서를 고쳐 새로 실행한다
@@ -1264,6 +1366,7 @@ def phase_pilot():
     try:
         agent("builder", STAGES["phase3_pilot"]["builder"], prompt(
             "phase3_build.md", track=",".join(TRACKS), spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
+            diagnostic=read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략 또는 해당 없음)"),
             selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
             eval_dir=EVAL, pilot_dir=OUT / "03_pilot", author_code=CFG.get("author_code") or "none"),
             OUT / "03_pilot" / "builder.md", "full", env=BUILD_ENV)
@@ -1336,6 +1439,7 @@ def audit_scoring():
         meta = {}
         text = agent("pilot_auditor", aud, prompt(
             "phase3_audit.md", tracks=",".join(TRACKS), spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
+            diagnostic=read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략 또는 해당 없음)"),
             selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
             contract=json.dumps(CONTRACT, ensure_ascii=False),
             pilot_check=(CFG.get("falsification") or {}).get("pilot_check", "-"),
@@ -1454,6 +1558,149 @@ def phase_gate_pilot():
         pilot_runs()
 
 
+def _track_a_director_slot():
+    # 트랙 A 중간 연구 리뷰, 2막 실패 돌파 자문, 종료 검토를 맡을 다른 계열 모델.
+    # 계획서에 phase4_track_a.director가 있으면 우선 쓰고, 없으면 experimenter와 다른 계열 중
+    # 최종 감사자(phase5_audit.auditors)와 겹치지 않는 슬롯을 최우선으로 고른다.
+    # 3벤더 표준 구성처럼 모든 타 계열이 감사자에 들어가 있으면 run_limits에 묶이지 않은 감사 슬롯으로 폴백한다.
+    st = STAGES.get("phase4_track_a") or {}
+    if st.get("director"):
+        return st["director"]
+    e_kin = kin(st["experimenter"])
+    aud_kins = {kin(a) for a in (STAGES["phase5_audit"].get("auditors") or [])}
+    non_aud, aud_fb, seen = [], [], set()
+    pool = [STAGES["phase5_audit"].get("checker"), (STAGES.get("phase3_pilot") or {}).get("explainer")] \
+        + [s for _, s in slots_in(STAGES)]
+    for s in pool:
+        if not s or kin(s) == e_kin:
+            continue
+        k = (s["provider"], s["model"], s.get("effort"))
+        if k in seen:
+            continue
+        seen.add(k)
+        (aud_fb if kin(s) in aud_kins else non_aud).append(s)
+    def _pick(lst):
+        unlim = [s for s in lst if s["provider"] not in LIMITS and s["model"] not in LIMITS]
+        return unlim[0] if unlim else lst[0]
+    if non_aud:
+        return _pick(non_aud)
+    if aud_fb:
+        return _pick(aud_fb)
+    return (STAGES["phase5_audit"].get("auditors") or [None])[0]
+
+
+def _format_act2_plan(rev, user_dir=""):
+    parts = [f"Verdict: {str(rev.get('verdict', 'deepen')).upper()} (message level: {rev.get('message_level', 'unknown')})"]
+    if rev.get("diagnosis"):
+        parts.append(f"Act 1 diagnosis: {rev['diagnosis']}")
+    if rev.get("act2_focus"):
+        parts.append(f"Act 2 focus: {rev['act2_focus']}")
+    if rev.get("new_candidates"):
+        parts.append("2nd-gen candidates:")
+        for c in rev["new_candidates"]:
+            if isinstance(c, dict):
+                parts.append(f"- {c.get('id', 'P2')}: {c.get('title', '')} | mechanism: {c.get('mechanism', '')} "
+                             f"| fixes: {c.get('fixes_failure', '')} | kill_if: {c.get('kill_if', '')}")
+    if rev.get("crucial_experiments"):
+        parts.append("Crucial Act 2 experiments:")
+        for e in rev["crucial_experiments"]:
+            parts.append(f"- {e}")
+    if user_dir:
+        parts.append(f"\n[User Direction (Highest Priority)]\n{user_dir}")
+    return "\n".join(parts)
+
+
+def _run_mid_review_a(T):
+    # 트랙 A 1막 종료 후 중간 연구 리뷰 및 피벗 게이트.
+    # 이미 mid_review.json이 최신 상태로 있으면(--resume으로 사람 입력에서 재개 시) 디렉터 모델 호출을 재사용한다.
+    remaining = max(0, BUDGET["max_iterations"] - T["iter"])
+    if remaining <= 0:
+        T["mid_reviewed"], T["pending_mid_review"] = True, False
+        save_state()
+        return
+    director = _track_a_director_slot()
+    out_md, out_json = MAIN / "mid_review.md", MAIN / "mid_review.json"
+    comp = MAIN / "comparison_all.md"
+    regimes = ", ".join(sorted(p.name for p in (EVAL / "inputs").glob("*") if p.is_dir())) or "main"
+    need_call = not (out_md.exists() and out_json.exists()) or (comp.exists() and comp.stat().st_mtime > out_json.stat().st_mtime)
+    if need_call:
+        print("\n== Phase 4 Mid-Review: Cross-vendor Research Director review (Act 1 -> Act 2)", flush=True)
+        meta = {}
+        try:
+            _, rev = agent_json("A_mid_review", director, prompt(
+                "track_a_mid_review.md", spec=SPEC_TEXT, remaining_iters=remaining,
+                diagnostic=read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략)"),
+                selected=read(OUT / "02_ideation" / "02_selected.json"),
+                comparison_all=read(comp, "없음"), notes=tail(MAIN / "notes.md", 80), regimes=regimes),
+                out_md, "readonly", parse_mid_review, MID_REVIEW_SCHEMA, meta=meta, human=True)
+        except ValueError:
+            raw = read(out_md)
+            rev = {"verdict": "deepen", "message_level": "promising_incomplete",
+                   "diagnosis": "Director review did not return structured JSON; check 04_main/mid_review.md",
+                   "act2_focus": raw[-600:].strip() or "Deepen mechanism ablation and operating-boundary tests.",
+                   "new_candidates": [], "crucial_experiments": []}
+        eff = meta if meta.get("provider") else director
+        rev["director"] = eff
+        out_json.write_text(json.dumps(rev, ensure_ascii=False, indent=2))
+    else:
+        rev = json.loads(out_json.read_text())
+    who = _fmt_model(rev.get("director"), director, with_effort=False)
+    verdict = str(rev.get("verdict") or "deepen").lower()
+    summary_lines = [
+        f"[{RUN_ID}] Track A Mid-Run Research Review (after iter {T['iter']}/{BUDGET['max_iterations']}, {remaining} left)",
+        f"Director ({who}): {verdict.upper()} | message level: {rev.get('message_level', 'unknown')}",
+        f"Diagnosis: {rev.get('diagnosis', '-')}",
+        f"Act 2 focus: {rev.get('act2_focus', '-')}",
+    ]
+    if rev.get("new_candidates"):
+        summary_lines.append("Proposed 2nd-gen candidates:")
+        for c in rev["new_candidates"]:
+            if isinstance(c, dict):
+                summary_lines.append(f"  - {c.get('id', 'P2')}: {c.get('title', '')} (fixes: {c.get('fixes_failure', '')})")
+    if rev.get("crucial_experiments"):
+        summary_lines.append("Crucial Act 2 experiments:")
+        for e in rev["crucial_experiments"][:5]:
+            summary_lines.append(f"  - {e}")
+    summary_lines.append(f"Full review: {out_md}")
+    banner = "\n".join(summary_lines)
+    notes = MAIN / "notes.md"
+    if MID_REVIEW_GATE == "ask":
+        say(banner)
+        msg = ("Mid-run review verdict is READY. Enter or y: proceed to final test | q: stop | other text: override with Act 2 instructions > "
+               if verdict == "ready" else
+               "Enter or y: start Act 2 with proposed plan | done: finish now & run final test | q: stop | other text: custom Act 2 direction > ")
+        a = ask(msg)
+        if a.lower() == "q":
+            raise Stop("Stopped by user at mid-run research meeting. Pass --resume to continue.", by_user=True)
+        if a.lower() in ("done", "finish") or (verdict == "ready" and a.lower() in ("", "y")):
+            T["mid_reviewed"], T["pending_mid_review"], T["finish_early"] = True, False, True
+            T["act2_plan"] = _format_act2_plan(rev)
+            with open(notes, "a") as f:
+                f.write(f"- [Mid-review -> Finish] {verdict.upper()}: proceeding to final holdout test.\n")
+            save_state()
+            return
+        user_dir = "" if a.lower() in ("", "y") else a
+    else:
+        print("\n" + banner, flush=True)
+        if verdict == "ready":
+            T["mid_reviewed"], T["pending_mid_review"], T["finish_early"] = True, False, True
+            T["act2_plan"] = _format_act2_plan(rev)
+            with open(notes, "a") as f:
+                f.write("- [Mid-review -> Finish (auto)] READY: proceeding to final holdout test.\n")
+            save_state()
+            return
+        user_dir = ""
+    T["act"] = 2
+    T["mid_reviewed"], T["pending_mid_review"], T["finish_early"] = True, False, False
+    T["act2_plan"] = _format_act2_plan(rev, user_dir)
+    T["advice"] = "없음"
+    T["stale"] = 0
+    with open(notes, "a") as f:
+        tag = f"user override: {user_dir[:160]}" if user_dir else f"{verdict.upper()}: {str(rev.get('act2_focus', ''))[:160]}"
+        f.write(f"- [Mid-review -> Act 2] {tag}\n")
+    save_state()
+
+
 # ---- Phase 4 트랙 A/B: 시도 1회 = 에이전트 수정 → 제어기 실행·채점 → 채택(commit) 또는 원복(reset)
 def phase_track_ab(track):
     st = STAGES[f"phase4_track_{track.lower()}"]
@@ -1463,9 +1710,21 @@ def phase_track_ab(track):
     if not tsv.exists():
         tsv.write_text("iter\tcommit\tstatus\tguard_pass\tprimary_metric\tspread\twall_time_sec\tdelta_pct\tsummary\n")
     T = STATE.setdefault(f"track_{track}", {"iter": 0, "stale": 0, "best_metric": None, "advice": "없음"})
+    if track == "A":
+        T.setdefault("act", 1)
+        T.setdefault("mid_reviewed", False)
+        T.setdefault("pending_mid_review", False)
+        T.setdefault("finish_early", False)
+        T.setdefault("act2_plan", "")
     git("checkout", "-q", BRANCH)                       # 트랙 B 교대 측정 중에 끊겼으면 detached 상태일 수 있다
     git("reset", "--hard", STATE["best_commit"])        # 중단된 시도가 남아 있으면 정리 (--resume 대비)
     git("clean", "-fd")
+
+    if track == "A":
+        if T.get("pending_mid_review") and not T.get("mid_reviewed"):
+            _run_mid_review_a(T)
+        if T.get("finish_early"):
+            return
 
     def row(it, commit, status, s, delta, summary):
         with open(tsv, "a") as f:
@@ -1499,17 +1758,28 @@ def phase_track_ab(track):
         cur = slot(f"{track}_{role}", st[role])
         cand = cands[it - 1] if it <= len(cands) else None
         assigned = json.dumps(cand, ensure_ascii=False, indent=1) if cand else \
-            "없음. 선별 후보는 모두 시도했다. 결과와 노트를 보고 다음 방법을 직접 고른다." 
+            "없음. 선별 후보는 모두 시도했다. 결과와 노트를 보고 다음 방법을 직접 고른다."
+        regimes = ", ".join(sorted(p.name for p in (EVAL / "inputs").glob("*") if p.is_dir())) or "main"
+        act = T.get("act", 1) if track == "A" else 1
+        act_guide = (
+            "1막(1차 검증과 원인 해부): 선별된 1세대 후보, SoTA 기준선, 반증 대조군을 실행하고 승패나 실패의 지배적 원인을 해부한다. "
+            "후보가 기각되더라도 여기서 연구가 끝나는 것이 아니라 중간 연구 리뷰를 거쳐 2막에서 피벗 또는 심화한다."
+            if act == 1 else
+            "2막(2세대 돌파와 메시지 완성): 중간 연구 리뷰에서 확정된 2막 목표(2세대 피벗 후보 검증, 소거 실험, 작동 경계 매핑)를 최우선 수행한다. "
+            "새로 만든 2세대 후보에도 반증 대조군과 공정 비교를 반드시 붙이고, H1(효용), H2(메커니즘), H3(작동 경계)를 모두 판정할 근거를 확보한 뒤 NEXT: done을 쓴다."
+        )
         text = llm.call(cur, prompt(
             f"track_{track.lower()}.md", iter=it, max_iter=BUDGET["max_iterations"], spec=SPEC_TEXT,
             selected=read(OUT / ("01_claims_selected.json" if track == "D" else "02_ideation/02_selected.json")),
+            diagnostic=read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략)"),
             pilot=read(OUT / "03_pilot" / "pilot_table.md"), author_code=CFG.get("author_code") or "없음",
             results=tail(tsv), notes=tail(notes, 60), advice=T["advice"], iter_dir=work, eval_dir=EVAL,
             best_commit=STATE["best_commit"], best_metric=T["best_metric"], direction=DIRECTION,
             min_pct=CONTRACT.get("min_improvement_pct", 1.0), build_cmd=CFG.get("build_cmd") or "없음",
             seeds=BUDGET.get("seeds"), rounds=BUDGET.get("bench_rounds"), assigned=assigned,
+            act=act, act_guide=act_guide, act2_plan=T.get("act2_plan") or "없음",
             comparison_all=read(MAIN / "comparison_all.md", "아직 없음 (첫 시도)"),
-            regimes=", ".join(sorted(p.name for p in (EVAL / "inputs").glob("*") if p.is_dir())) or "main"),
+            regimes=regimes),
             work / "agent.md", mode="full", cwd=REPO, env=ENV)
         t_model = time.time()
         if track in ("A", "D"):
@@ -1522,6 +1792,7 @@ def phase_track_ab(track):
             simpler = delta is not None and 0 <= delta < mp and (s.get("net_lines") or 0) < 0   # 성능 저하 없이 코드가 줄면 채택
             keep = bool(s.get("guard_pass")) and delta is not None and (delta >= mp or simpler)
         disc = [ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.startswith("DISCOVERY:")][:3]
+        mech = [ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.startswith("MECHANISM:")][:2]
         summary = ("(simplified) " if track == "B" and keep and simpler else "") + (f"[{cand.get('id')}] " if cand else "") \
             + ("; ".join(disc) or s.get("guard_reason", ""))
         if keep:
@@ -1533,7 +1804,7 @@ def phase_track_ab(track):
             STATE["best_commit"] = git("rev-parse", "HEAD")
             if track in ("A", "D"):                     # 채택된 시도의 경우를 누적표에 합친다 (같은 경우는 최신 값으로)
                 T.setdefault("cases", {}).update({k: {**v, "attempt": f"{track}{it}", "commit": STATE["best_commit"]}
-                                                 for k, v in s["cases"].items()})
+                                                 for k, v in (s.get("cases") or {}).items()})
                 (MAIN / "comparison_all.md").write_text(case_table(T["cases"]))
             if track == "B":
                 T["best_metric"] = s["primary_metric"]
@@ -1550,8 +1821,9 @@ def phase_track_ab(track):
         else:
             row(it, STATE["best_commit"][:9] if keep else "-", status, s, delta, summary)
         fail_why = f" | reason: {s.get('guard_reason')}" if not keep and s.get("guard_reason") and s.get("guard_reason") not in summary else ""
+        mech_str = f" | mechanism: {'; '.join(mech)}" if mech else ""
         with open(notes, "a") as f:
-            f.write(f"- {track} iter {it} [{status}] {summary}{fail_why}\n")
+            f.write(f"- {track} iter {it} [{status}] {summary}{mech_str}{fail_why}\n")
         model_sec, exec_sec = round(t_model - t_start, 1), round(time.time() - t_model, 1)
         T.setdefault("timing", []).append({"iter": it, "model_sec": model_sec, "exec_sec": exec_sec, "status": status})
         if (work / "score.json").exists():
@@ -1572,26 +1844,47 @@ def phase_track_ab(track):
         def _fmt_dur(sec):
             return f"{int(round(sec))}s" if sec < 60 else f"{sec / 60:.1f}m"
 
-        print(f"\n[{track} {it}/{BUDGET['max_iterations']} done] "
+        act_tag = f" Act {act}" if track == "A" else ""
+        print(f"\n[{track} {it}/{BUDGET['max_iterations']}{act_tag} done] "
               f"{ {'keep': 'KEPT', 'discard': 'DISCARDED', 'crash': 'CRASH'}[status]}"
               f"{'' if keep else ' (' + (s.get('guard_reason') or 'below threshold')[:120] + ')'}, "
               f"model {_fmt_dur(model_sec)} + exec/score {_fmt_dur(exec_sec)}\n"
               + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]) + metric_lines,
               end="", flush=True)
-        if T["stale"] >= 2:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (B) 다른 계열 자문
+        if T["stale"] >= 2:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (A/B) 다른 계열 자문
             STATE["slots"][f"{track}_{role}"] = llm.escalate(cur)
             if track == "B" and st.get("unstuck_peer"):
                 T["advice"] = agent("B_unstuck", st["unstuck_peer"], prompt(
                     "track_b_unstuck.md", spec=SPEC_TEXT, results=tail(tsv), notes=tail(notes, 60),
                     best_commit=STATE["best_commit"]), work / "unstuck.md", "readonly")
+            elif track == "A":
+                d_slot = _track_a_director_slot()
+                if d_slot:
+                    T["advice"] = agent("A_unstuck", d_slot, prompt(
+                        "track_a_unstuck.md", spec=SPEC_TEXT, act2_plan=T.get("act2_plan") or "없음",
+                        comparison_all=read(MAIN / "comparison_all.md", "없음"),
+                        results=tail(tsv), notes=tail(notes, 60), regimes=regimes),
+                        work / "unstuck.md", "readonly")
             T["stale"] = 0
         T["iter"] = it                                   # 회차가 끝난 뒤에 증가 (--resume 시 미완료 회차 유실 방지)
         save_state()
-        if keep and re.search(r"^NEXT:\s*done\s*$", text, re.M | re.I) and it >= len(cands):   # 되돌려진 회차나 후보 잔여 시 done 무시
+        wants_done = keep and bool(re.search(r"^NEXT:\s*done\s*$", text, re.M | re.I)) and it >= len(cands)
+        can_mid = (track == "A" and MID_REVIEW_GATE != "off" and BUDGET["max_iterations"] >= 5
+                   and not T.get("mid_reviewed") and it < BUDGET["max_iterations"])
+        half_pt = max(3, BUDGET["max_iterations"] // 2)
+        if can_mid and (wants_done or it >= half_pt):
+            T["pending_mid_review"] = True
+            save_state()
+            _run_mid_review_a(T)
+            if T.get("finish_early"):
+                break
+            continue
+        if wants_done:                                   # 되돌려진 회차나 후보 잔여 시 done 무시
             if track == "A" and T.get("done_checks", 0) < 2 and it < BUDGET["max_iterations"]:
-                aud, aud_meta = STAGES["phase5_audit"]["auditors"][0], {}
+                aud, aud_meta = _track_a_director_slot() or STAGES["phase5_audit"]["auditors"][0], {}
                 chk = agent("A_done_check", aud, prompt(
                     "track_a_done_check.md", spec=SPEC_TEXT, selected=read(OUT / "02_ideation" / "02_selected.json"),
+                    act2_plan=T.get("act2_plan") or "없음",
                     comparison_all=read(MAIN / "comparison_all.md", "none"), notes=tail(notes, 60)),
                     work / "done_check.md", "readonly", meta=aud_meta)
                 T["done_checks"] = T.get("done_checks", 0) + 1
@@ -1914,11 +2207,12 @@ def _prioritized_files():
     # 핵심 파일 경로는 그대로 나열하고, 나머지 파일은 폴더 단위로 요약해 400개 절단으로 뒤 회차가 누락되는 문제를 막는다
     exts = {".json", ".tsv", ".csv", ".log", ".md", ".py", ".sh"}
     all_p = sorted(p for p in OUT.rglob("*") if p.is_file() and p.suffix in exts and p.relative_to(OUT).parts[0] != "05_audit")
-    key_names = {"01_recon.md", "02_selected.json", "01_claims_selected.json", "pilot_table.md",
+    key_names = {"01_recon.md", "01_diagnostic.md", "02_selected.json", "01_claims_selected.json", "pilot_table.md",
                  "scoring_explained.md", "pilot_audit.md", "pilot_audit.json", "pilot_caveats.md",
+                 "mid_review.md", "mid_review.json",
                  "comparison_all.md", "final_test.md", "final_test.json", "final_test_pairs.json", "B_confirm.md", "B_confirm.json",
                  "reproduction.md", "reproduction.json", "questions_for_authors.md", "results.tsv", "notes.md", "env.txt"}
-    iter_summary_names = {"comparison.md", "score.json", "run.sh", "agent.md", "proof.md", "refute.md", "done_check.md"}
+    iter_summary_names = {"comparison.md", "score.json", "run.sh", "agent.md", "proof.md", "refute.md", "done_check.md", "unstuck.md"}
     prio, rest = [], []
     for p in all_p:
         parts = p.relative_to(OUT).parts
@@ -1965,6 +2259,8 @@ def phase_audit():
     pilot_caveats = read(OUT / "03_pilot" / "pilot_caveats.md") or read(OUT / "03_pilot" / "scoring_explained.md") or "없음"
     ctx = dict(spec=SPEC_TEXT, tracks=",".join(TRACKS), files="\n".join(files), results=tail(MAIN / "results.tsv", 80),
                verdicts=verdicts, selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
+               diagnostic=read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략 또는 해당 없음)"),
+               mid_review=read(MAIN / "mid_review.md", "없음 (중간 연구 리뷰 생략 또는 해당 없음)"),
                out_dir=OUT, final=final, pilot_caveats=pilot_caveats)
     aud_metas = [{} for _ in st["auditors"]]
     texts = parallel([(s, prompt("phase5_audit.md", **ctx), OUT / "05_audit" / f"auditor_{i:02d}.md", "readonly", True, aud_metas[i - 1])
@@ -1979,6 +2275,21 @@ def phase_audit():
     if overlap:
         ov_str = ", ".join("/".join(k) if SOLO else k for k in sorted(overlap))
         ind_warns.append(f"Audit independence degraded: quota fallback caused an auditor to share {UNIT} with the main-loop model ({ov_str})")
+    if "A" in TRACKS and (MAIN / "mid_review.json").exists():
+        try:
+            mr_dir = json.loads((MAIN / "mid_review.json").read_text()).get("director")
+        except (json.JSONDecodeError, OSError):
+            mr_dir = None
+        if isinstance(mr_dir, dict) and mr_dir.get("provider"):
+            dir_kin = kin(mr_dir)
+            shared = [f"auditor_{i:02d} ({_fmt_model(m, s, with_effort=False)})"
+                      for i, (s, m, ak) in enumerate(zip(st["auditors"], aud_metas, actual_kins), 1) if ak == dir_kin]
+            if shared:
+                indep = len(actual_kins) - len(shared)
+                ind_warns.append(
+                    f"Mid-review overlap note: {', '.join(shared)} shared {UNIT} with Track A mid-run Research Director "
+                    + (f"({indep} other auditor(s) remained independent)" if indep > 0
+                       else "(no independent auditor remained; scrutinize Act 2 claims carefully)"))
     warn_head = ("> **WARNING**: " + " | ".join(ind_warns) + "\n\n") if ind_warns else ""
     (OUT / "05_audit.md").write_text(warn_head + "\n\n".join(
         f"# auditor_{i:02d} ({_fmt_model(m, s)})\n\n{t}"
@@ -2195,8 +2506,8 @@ def remote_is_private(remote):
     return False, "public repository"
 
 
-STEP_NAME = {"workspace": "Setup", "recon": "Survey", "known_C": "Survey", "paper": "Paper Read", "claims_gate": "Paper Read",
-             "ideation": "Debate", "pilot": "Pilot", "track_D": "Main Loop", "verdict_D": "Verdict",
+STEP_NAME = {"workspace": "Setup", "recon": "Survey", "diagnostic": "Diagnostic", "known_C": "Survey", "paper": "Paper Read",
+             "claims_gate": "Paper Read", "ideation": "Debate", "pilot": "Pilot", "track_D": "Main Loop", "verdict_D": "Verdict",
              "gate_pilot": "Pilot",
              "track_A": "Main Loop", "track_B": "Main Loop", "track_C": "Main Loop", "final_test_A": "Final Test",
              "confirm_B": "Final Confirm", "audit": "Audit & Report"}
@@ -2273,7 +2584,9 @@ def phase_final():
 
 
 # ---- 실행
-PHASES = [("workspace", phase_workspace), ("recon", phase_recon)] + ([("known_C", phase_known_c)] if "C" in TRACKS else []) \
+PHASES = [("workspace", phase_workspace), ("recon", phase_recon)] \
+    + ([("diagnostic", phase_diagnostic)] if "A" in TRACKS else []) \
+    + ([("known_C", phase_known_c)] if "C" in TRACKS else []) \
     + ([("paper", phase_paper), ("claims_gate", phase_claims_gate)] if "D" in TRACKS else [("ideation", phase_ideation)])
 if {"A", "B", "D"} & set(TRACKS):
     PHASES += [("pilot", phase_pilot), ("gate_pilot", phase_gate_pilot)]
@@ -2290,13 +2603,14 @@ PHASES += [("audit", phase_audit), ("final", phase_final)]
 PHASE_LABELS = {
     "workspace": "Workspace setup (isolated clone, environment)",
     "recon": "Phase 1: Repository scan and literature survey",
+    "diagnostic": "Phase 1.5: Track A empirical diagnostic probe",
     "known_C": "Phase 1 check: Known-theorem novelty gate",
     "paper": "Phase 1: Paper claim extraction and cross-check",
     "claims_gate": "Human checkpoint: Select paper claims to reproduce",
-    "ideation": "Phase 2: Cross-vendor debate and candidate selection",
+    "ideation": "Phase 2: Cross-vendor debate, claim tree, and candidate selection",
     "pilot": "Phase 3: Scoring harness build and pilot run",
     "gate_pilot": "Human checkpoint: Pilot approval and SHA-256 lock",
-    "track_A": "Phase 4: Track A main experiment loop",
+    "track_A": "Phase 4: Track A main loop (Act 1 -> Mid-Review Pivot -> Act 2)",
     "track_B": "Phase 4: Track B code optimization loop",
     "track_C": "Phase 4: Track C proof and refutation rounds",
     "track_D": "Phase 4: Track D paper reproduction loop",

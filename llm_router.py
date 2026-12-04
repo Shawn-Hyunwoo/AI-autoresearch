@@ -19,9 +19,11 @@ TIMEOUT = None    # 호출 한 번의 시간 제한(초). None이면 제한 없�
 _lock = threading.Lock()
 
 
-def setup(providers, limits, state, save, ctx, log_dir, timeout_s=None):
-    global P, LIMITS, STATE, CTX, SAVE, LOG_DIR, TIMEOUT
+def setup(providers, limits, state, save, ctx, log_dir, timeout_s=None, prompts_dir=None):
+    global P, LIMITS, STATE, CTX, SAVE, LOG_DIR, TIMEOUT, PROMPTS
     P, LIMITS, STATE, CTX, SAVE, LOG_DIR, TIMEOUT = providers, limits, state, ctx, save, Path(log_dir), timeout_s
+    if prompts_dir is not None:
+        PROMPTS = Path(prompts_dir)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -32,9 +34,10 @@ def _killpg(pid):
         pass
 
 
-def _run(argv, stdin, cwd, env):
+def _run(argv, stdin, cwd, env, timeout_s=None):
     # 새 프로세스 그룹으로 띄워, 시간 제한이나 Ctrl-C 때 CLI가 띄운 셸과 실험 프로세스까지 함께 끝낸다.
     # stdin이 없으면 DEVNULL: tmux 터미널 입력을 CLI가 가져가지 않게 한다.
+    eff_to = TIMEOUT if timeout_s is None else (min(TIMEOUT, timeout_s) if TIMEOUT is not None else timeout_s)
     try:
         p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env,
@@ -42,12 +45,12 @@ def _run(argv, stdin, cwd, env):
     except FileNotFoundError:   # CLI 자동 업데이트 중에는 실행 파일이 잠깐 없다. 실패로 보고 다시 시도하게 한다
         return 127, "", f"[Executable not found: {argv[0]}]"
     try:
-        out, err = p.communicate(stdin, timeout=TIMEOUT)
+        out, err = p.communicate(stdin, timeout=eff_to)
         return p.returncode, out, err
     except subprocess.TimeoutExpired:
         _killpg(p.pid)
         out, err = p.communicate()
-        return -9, out, f"{err}\n[Terminated: exceeded {TIMEOUT}s call timeout]"
+        return -9, out, f"{err}\n[Terminated: exceeded {eff_to}s call timeout]"
     except BaseException:
         _killpg(p.pid)
         p.wait()
@@ -133,18 +136,18 @@ def escalate(slot):
 def _lang_rule(lang):
     lang = (lang or "en").strip().lower()
     if lang in ("ko", "kr", "korean"):
-        return ("[출력 언어] 요약(SUMMARY, DISCOVERY), 채점 설명, 토론, 감사, 보고서 본문 등 "
-                "모든 자유 서술은 한국어로 통일해 쓴다. 단, 프롬프트가 지정한 구조화 태그(SUMMARY:, DISCOVERY:, NEXT:, VERDICT:), "
+        return ("[출력 언어] 요약(SUMMARY, DISCOVERY, MECHANISM), 채점 설명, 토론, 감사, 보고서 본문 등 "
+                "모든 자유 서술은 한국어로 통일해 쓴다. 단, 프롬프트가 지정한 구조화 태그(SUMMARY:, DISCOVERY:, MECHANISM:, NEXT:, VERDICT:), "
                 "JSON 키, 고정 판정 문구는 지정된 형식 그대로 유지한다.")
     if lang in ("en", "english"):
-        return ("[Output language] Write all free-form text (SUMMARY, DISCOVERY, scoring explanations, "
+        return ("[Output language] Write all free-form text (SUMMARY, DISCOVERY, MECHANISM, scoring explanations, "
                 "debates, audit findings, and reports) consistently in English. Keep all required structural tags "
-                "(SUMMARY:, DISCOVERY:, NEXT:, VERDICT:), JSON keys, and exact verdict keywords specified in the prompt unchanged.")
-    return (f"[Output language] Write all free-form text (SUMMARY, DISCOVERY, explanations, debates, audits, and reports) "
+                "(SUMMARY:, DISCOVERY:, MECHANISM:, NEXT:, VERDICT:), JSON keys, and exact verdict keywords specified in the prompt unchanged.")
+    return (f"[Output language] Write all free-form text (SUMMARY, DISCOVERY, MECHANISM, explanations, debates, audits, and reports) "
             f"consistently in '{lang}'. Keep all required structural tags, JSON keys, and exact verdict keywords specified in the prompt unchanged.")
 
 
-def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, meta=None):
+def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, meta=None, timeout_s=None):
     # mode: "full"(권한 전체 허용) | "readonly". 결과 텍스트를 out_file에 쓰고 돌려준다.
     # session: 여러 번 주고받는 호출이면 호출자가 state에 보관하는 dict. {"history": 대화 기록 파일 경로}로 시작하고
     # 여기서 provider, model, id를 채운다. 같은 모델이면 그 세션을 이어 쓰고, 모델이 바뀌었거나 이어 쓰기가 실패했거나
@@ -202,7 +205,7 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, met
         if v.get("output") == "file":
             out_file.unlink(missing_ok=True)
         t0 = time.perf_counter()
-        rc, out, err = _run(argv, stdin, cwd, env)
+        rc, out, err = _run(argv, stdin, cwd, env, timeout_s=timeout_s)
         shown = argv if stdin is not None else argv[:-1] + ["-p=<prompt>"]
         (LOG_DIR / f"{tag}.log").write_text(f"argv: {' '.join(shown)}\nrc={rc} {time.perf_counter() - t0:.1f}s\n"
                                             f"--- stdout\n{out}\n--- stderr\n{err}")
