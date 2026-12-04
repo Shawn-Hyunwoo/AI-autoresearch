@@ -22,7 +22,7 @@ constraints:
   split_lock: []                  # 읽기 전용으로 잠글 분할·시드 파일 (클론 기준 상대경로)
 evaluation_contract:              # (트랙 D) 주장마다 경향과 크기 수준으로 판정하므로 비워도 된다. 판정 기준은 builder가 정한다
   guard: "<깨지면 안 되는 조건: 수치 발산 없음, 정확도 기준 등>"
-  metric: "<비교하거나 개선할 지표 이름과 단위>"
+  metric: "<절대 점수 기준의 주 지표 이름과 단위 (예: 테스트 정확도, RMSE, ms). 기준선 대비 차이만 단독 주 지표로 쓰지 않는다>"
   direction: "higher_is_better"   # 또는 lower_is_better
   min_improvement_pct: 1.0        # 트랙 B: 이보다 작은 개선은 측정 잡음으로 보고 버린다
 budget:                           # 쓰는 트랙의 항목만 있으면 된다. 다른 트랙 항목은 지워도 된다
@@ -62,6 +62,7 @@ stages:                           # 단계별 모델 배정. 쓰는 트랙의 �
   phase3_pilot:
     builder: {provider: claude, model: fable, effort: high}   # 채점 코드를 쓴다. 틀리면 뒤 단계가 모두 틀리므로 강하게 둔다
     explainer: {provider: agy, model: neon, effort: medium}  # 파일럿 확인 단계에서 채점 코드가 하는 일을 자연어로 설명. builder와 다른 벤더 권장
+    # auditor: {provider: agy, model: neon, effort: high}    # (선택) 잠금 전 채점 코드를 사전 감사할 다른 벤더 모델. 생략하면 phase5_audit.auditors에서 builder와 다른 벤더를 자동 선택
   crash_repair: {provider: claude, model: opus, effort: high}
   phase4_track_a:
     experimenter: {provider: claude, model: opus, effort: xhigh}

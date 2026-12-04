@@ -144,17 +144,19 @@ def _lang_rule(lang):
             f"consistently in '{lang}'. Keep all required structural tags, JSON keys, and exact verdict keywords specified in the prompt unchanged.")
 
 
-def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
+def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, meta=None):
     # mode: "full"(권한 전체 허용) | "readonly". 결과 텍스트를 out_file에 쓰고 돌려준다.
     # session: 여러 번 주고받는 호출이면 호출자가 state에 보관하는 dict. {"history": 대화 기록 파일 경로}로 시작하고
     # 여기서 provider, model, id를 채운다. 같은 모델이면 그 세션을 이어 쓰고, 모델이 바뀌었거나 이어 쓰기가 실패했거나
     # 벤더에 세션 기능이 없으면 새 세션을 열고 대화 기록을 앞에 붙인다.
+    # meta: 호출자가 넘긴 dict가 있으면 실제로 답한 모델 정보(provider, model, effort, requested, substituted)를 채운다.
     out_file = Path(out_file)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     safety = fill((PROMPTS / "_safety.md").read_text(), CTX)
     lang_rule = "\n\n" + _lang_rule(CTX.get("language"))
     rules = "\n\n" + (PROMPTS / "_writing_rules.md").read_text() if human else ""
     prompt = f"{safety}\n\n{body}{lang_rule}{rules}\n\n{safety}"
+    orig = dict(slot)
     with _lock:
         slot = resolve(slot)
     fails, waited = 0, False
@@ -227,11 +229,23 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None):
         if rc == 0 and text.strip() and not short_quota and (not s or new_id):
             if v.get("output") != "file":
                 out_file.write_text(text)
-            if session is not None:
-                with _lock:
+            actual = {
+                "provider": slot["provider"],
+                "model": slot["model"],
+                "effort": slot["effort"],
+                "requested": f"{orig['provider']}/{orig['model']}/{orig['effort']}",
+                "substituted": (slot["provider"], slot["model"], slot["effort"])
+                != (orig["provider"], orig["model"], orig["effort"]),
+            }
+            if meta is not None:
+                meta.update(actual)
+            with _lock:
+                STATE.setdefault("actual_models", {})[stem] = actual
+                if session is not None:
                     session.update(provider=slot["provider"], model=slot["model"], id=new_id if s else None)
                     with open(session["history"], "a") as f:
                         f.write(f"## 지시\n\n{body}\n\n## 너의 답\n\n{text}\n\n")
+                if SAVE:
                     SAVE()
             return text
         tail = (out[-3000:] + err[-3000:]).lower()

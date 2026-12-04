@@ -25,8 +25,8 @@
 원칙은 다섯 가지입니다.
 - 원본 저장소의 브랜치는 건드리지 않습니다. 실행마다 클론을 만들고 그 안에서만 작업합니다. 원본에는 마지막에 사람이 승인할 때 새 브랜치 하나만 생깁니다.
 - 모든 권한을 주는 단계는 코드를 고치는 단계뿐입니다. 조사, 비평, 감사처럼 코드를 고치지 않는 단계는 읽기 전용으로 부르고, 그 출력은 제어기가 파일로 저장합니다.
-- 실험 실행과 채점은 에이전트가 아니라 제어기가 합니다. 채점 파일은 잠그고 SHA-256 해시로 바뀌었는지 매번 확인합니다. 채점 정답은 클론 밖(`hidden/`)에 두고 채점할 때만 경로를 넘깁니다.
-- 한 번 재고 끝내지 않습니다. 트랙 A는 시드를 바꿔 여러 번 돌려 평균과 표준오차를, 트랙 B는 수정 전과 수정 후를 번갈아 여러 번 재 중앙값을 비교합니다. 결론 수치는 본 실험이 끝난 뒤 한 번 더 잰 값입니다. 트랙 A는 본 실험 동안 채점하지 않은 최종 시험 세트로, 트랙 B는 원래 코드와 최종 코드를 직접 번갈아 재서 냅니다.
+- 실험 실행과 채점은 에이전트가 아니라 제어기가 합니다. 채점 파일은 잠그기 전에 타사 모델이 먼저 사전 감사하며, 승인 후에는 읽기 전용으로 잠그고 SHA-256 해시로 바뀌었는지 매번 확인합니다. 채점 정답은 클론 밖(`hidden/`)에 두고 채점할 때만 경로를 넘깁니다.
+- 한 번 재고 끝내지 않습니다. 트랙 A는 시드를 바꿔 여러 번 돌려 평균과 표준오차를, 트랙 B는 수정 전과 수정 후를 번갈아 여러 번 재 중앙값을 비교합니다. 결론 수치는 본 실험이 끝난 뒤 한 번 더 잰 값입니다. 트랙 A는 본 실험 동안 채점하지 않은 최종 시험 세트로 다시 재고 구간별 최고 기준선 대비 짝지은 차이의 95% 신뢰구간까지 자동 계산하며, 트랙 B는 원래 코드와 최종 코드를 직접 번갈아 재서 냅니다.
 - 글을 쓰는 모델과 반박·감사하는 모델은 다른 회사 모델로 둡니다. 계획서에 한 회사 모델만 있으면(그 회사만 구독한 경우) 같은 회사의 다른 모델로 대신하고, 그 사실을 완료 알림에 적습니다.
 
 ### 파일은 어디에 있나
@@ -108,7 +108,7 @@ defaults.yaml이 없으면 같은 프로젝트의 직전 계획서를, 그것도
    ```
    `Ctrl-b d`로 빠져나와도 계속 돕니다.
 3. 멈추는 곳은 세 군데이고, `tmux attach -t research`로 들어가 답합니다.
-   - 파일럿 뒤 채점 코드 확인 (트랙 A/B): Enter = 잠그고 진행, `q` = 종료, 한글 문장 = 그대로 채점 코드 수정
+   - 파일럿 뒤 채점 코드 확인 (트랙 A/B/D): 타사 사전 감사 확인 후 Enter 또는 `y` = 잠그고 진행(치명 지적 시 `y` 필수), `q` = 종료, 한글 문장 = 그대로 채점 코드 수정
    - 트랙 D에서 논문의 주장 목록이 나온 뒤: Enter = 모두 재현, `C1,C3` = 고른 것만, `q` = 종료
    - 트랙 C에서 문헌 조사가 계획서의 정리를 이미 증명됐거나 반증된 결과로 판정했을 때: Enter = 더 일반적이거나 강한 변형으로 계속, `q` = 종료
    - 트랙 C에서 논리와 반례는 통과했지만 반박 모델과 의견이 갈린 점이 남았을 때: Enter = 감사 진행, `q` = 폐기
@@ -147,8 +147,8 @@ There are four tracks, and each run uses one:
 Five rules:
 - The original repository's branches are never touched. Each run works inside its own clone. The original only gets one new branch at the end, after you approve.
 - Only the code-editing stages run with full permissions. Stages that only read and write text (survey, critique, audit) run read-only.
-- The controller, not the agent, runs the experiments and scores them. The scoring files are locked and their SHA-256 hashes are checked before every scoring. Reference answers live outside the clone (`hidden/`) and their path is passed only to the scoring scripts.
-- Nothing is measured once. Track A runs each attempt over several seeds and reports the mean and its standard error; track B measures the old and new code alternately several times and compares medians. The headline numbers come from one more measurement after the main loop: track A reruns the kept cases on a final test set that was never scored during the loop, and track B measures the original code against the final code directly.
+- The controller, not the agent, runs the experiments and scores them. Before locking, a rival vendor audits the scoring code; after approval, scoring files are locked read-only and their SHA-256 hashes are checked before every scoring. Reference answers live outside the clone (`hidden/`) and their path is passed only to the scoring scripts.
+- Nothing is measured once. Track A runs each attempt over several seeds and reports the mean and its standard error; track B measures the old and new code alternately several times and compares medians. The headline numbers come from one more measurement after the main loop: track A reruns the kept cases on an unseen final test set and computes paired 95% Student-t confidence intervals against the best baseline per regime, and track B measures the original code against the final code directly.
 - The model that writes and the model that refutes or audits come from different vendors. If the spec uses only one vendor (for example, the only one you subscribe to), this drops to a different model from that vendor, and the completion message says so.
 
 ### Where the files live
@@ -228,7 +228,7 @@ Without defaults.yaml, `/research-spec` uses the latest previous spec of the sam
    ```
    Detach with `Ctrl-b d`; it keeps running.
 3. It stops at three places. Attach with `tmux attach -t research` and answer:
-   - after the pilot, to check the scoring code (tracks A/B): Enter = lock and continue, `q` = stop, any sentence = edit the scoring code as told
+   - after the pilot, to check the scoring code (tracks A/B/D): review the pre-lock rival audit, then Enter or `y` = lock and continue (`y` required on `BLOCK`), `q` = stop, any sentence = edit the scoring code as told
    - in track D, after the claims are extracted from the paper: Enter = reproduce all, `C1,C3` = only these, `q` = stop
    - in track C, when the literature survey finds the spec's theorem already proven or disproven: Enter = continue with a more general or stronger variant, `q` = stop
    - in track C, when logic and counterexample checks pass but the refuter still disagrees on generality: Enter = go to the audit, `q` = discard

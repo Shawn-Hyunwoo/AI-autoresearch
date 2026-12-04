@@ -33,6 +33,7 @@ import notify
 ap = argparse.ArgumentParser()
 ap.add_argument("--spec", required=True, help="~/autoresearch_runs/<project>/<run_id>/00_spec.md")
 ap.add_argument("--resume", action="store_true", help="Resume from the stage recorded in state.json")
+ap.add_argument("--reset-quota", action="store_true", help="Clear exhausted models in state.json when resuming")
 args = ap.parse_args()
 
 # ---- 경로
@@ -137,9 +138,14 @@ if BAD:
 AUDIT = STAGES["phase5_audit"]
 if AUDIT.get("checker") and kin(AUDIT["checker"]) == kin(AUDIT["reporter"]):
     raise SystemExit(f"phase5_audit checker and reporter must use different {UNIT}s")
+if "phase3_pilot" in STAGES and STAGES["phase3_pilot"].get("auditor") and kin(STAGES["phase3_pilot"]["auditor"]) == kin(STAGES["phase3_pilot"]["builder"]):
+    raise SystemExit(f"phase3_pilot auditor and builder must use different {UNIT}s")
 LIMITS = BUDGET["run_limits"]
 CONTRACT = CFG.get("evaluation_contract") or {}
 DIRECTION = CONTRACT.get("direction", "higher_is_better")
+_METRIC_STR = str(CONTRACT.get("metric") or "")
+if "A" in TRACKS and re.search(r"(?:vs\.?|over|minus|above|below)\s+base|delta[\s_-]*(?:vs|over|from)[\s_-]*base|기준선\s*대비|대비\s*차이", _METRIC_STR, re.I):
+    ADAPT.append(f"Primary metric '{_METRIC_STR}' looks relative to a baseline; Track A primary_metric should be an absolute per-case score (put deltas in secondary_metrics).")
 
 # 작성 모델과 반박·감사 모델은 계열(벤더)이 달라야 한다. 한도 초과로 대체된 뒤까지는 보장하지 않는다.
 MAIN_KINS = {kin(STAGES[f"phase4_track_{t.lower()}"][r])
@@ -173,6 +179,12 @@ STATE = json.loads(STATE_PATH.read_text()) if STATE_PATH.exists() else {
     "run_id": RUN_ID, "status": "RUNNING", "phase": None, "done": [], "calls": {}, "exhausted": [],
     "slots": {}, "locks": {}, "base_commit": None, "best_commit": None}
 STATE["status"] = "RUNNING"
+if args.resume and STATE.get("exhausted"):
+    if args.reset_quota:
+        ADAPT.append(f"Cleared previously exhausted model(s) on resume: {', '.join(STATE['exhausted'])}")
+        STATE["exhausted"] = []
+    else:
+        ADAPT.append(f"Resuming with previously exhausted model(s) still skipped: {', '.join(STATE['exhausted'])} (pass --reset-quota to retry them)")
 
 
 def save_state():
@@ -325,14 +337,36 @@ def sha256(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+def _out_stem(out_file):
+    p = Path(out_file)
+    if p.is_relative_to(OUT):
+        return str(p.relative_to(OUT).with_suffix("")).replace("/", "_")
+    return f"{p.parent.name}_{p.stem}"
+
+
+def _actual_meta(out_file, fallback=None):
+    m = (STATE.get("actual_models") or {}).get(_out_stem(out_file))
+    return m if isinstance(m, dict) and m.get("provider") else (fallback or {})
+
+
+def _fmt_model(meta, fallback=None, with_effort=True):
+    m = meta if isinstance(meta, dict) and meta.get("provider") else (fallback or {})
+    if not m.get("provider"):
+        return "unknown"
+    base = f"{m['provider']}/{m['model']}/{m['effort']}" if with_effort and m.get("effort") else f"{m['provider']}/{m['model']}"
+    if meta and meta.get("substituted") and meta.get("requested"):
+        return f"{base} (fallback from {meta['requested']})"
+    return base
+
+
 def slot(key, default):
     # 더 강한 모델로 바꾼 슬롯은 state에 남겨 --resume 뒤에도 이어 쓴다
     return STATE["slots"].get(key, default)
 
 
-def agent(key, default, body, out_file, mode, human=False, env=None, session=None):
+def agent(key, default, body, out_file, mode, human=False, env=None, session=None, meta=None):
     return llm.call(slot(key, default), body, out_file, mode=mode, cwd=REPO, env=env or ENV, human=human,
-                    session=session)
+                    session=session, meta=meta)
 
 
 SELECT_SCHEMA = ('```json\n{"sota_baselines": [{"id": "BASE_1", "name": "...", "kind": "classical|quantum", "source": "..."}],\n'
@@ -393,21 +427,22 @@ def parse_verdict(text):
     return j
 
 
-def agent_json(key, default, body, out_file, mode, parse, schema, session=None):
+def agent_json(key, default, body, out_file, mode, parse, schema, session=None, meta=None):
     # 정해진 JSON 형식이 틀리면 같은 모델에게 형식만 고쳐 다시 내라고 한 번 요청한다. 두 번째도 틀리면 ValueError
-    text = agent(key, default, body, out_file, mode, session=session)
+    text = agent(key, default, body, out_file, mode, session=session, meta=meta)
     try:
         return text, parse(text)
     except ValueError:
         fixed = agent(key, default, prompt("json_fix.md", schema=schema, text=text[-8000:]),
-                      Path(out_file).with_name(Path(out_file).stem + "_jsonfix.md"), "readonly", session=session)
+                      Path(out_file).with_name(Path(out_file).stem + "_jsonfix.md"), "readonly", session=session, meta=meta)
         return text, parse(fixed)
 
 
 def parallel(jobs):
-    # jobs: [(slot, body, out_file, mode, human)]. 같은 단계의 독립 호출을 동시에 돌린다.
+    # jobs: [(slot, body, out_file, mode, human[, meta])]. 같은 단계의 독립 호출을 동시에 돌린다.
     with ThreadPoolExecutor(max(1, len(jobs))) as ex:
-        futs = [ex.submit(llm.call, s, b, o, mode=m, cwd=REPO, env=ENV, human=h) for s, b, o, m, h in jobs]
+        futs = [ex.submit(llm.call, j[0], j[1], j[2], mode=j[3], cwd=REPO, env=ENV, human=j[4],
+                          meta=j[5] if len(j) > 5 else None) for j in jobs]
         return [f.result() for f in futs]
 
 
@@ -527,21 +562,60 @@ def run_case(work, script, seed=0, by_case=False, done=None):
     return s
 
 
+SCORE_RESERVED = {"guard_pass", "guard_reason", "primary_metric", "direction", "wall_time_sec",
+                  "secondary_metrics", "status", "repaired", "paper_value", "trend_ok", "scale_ok", "note"}
+
+
 def nums(rows, key="primary_metric"):
     return [r[key] for r in rows
             if isinstance(r.get(key), (int, float)) and not isinstance(r.get(key), bool) and math.isfinite(r[key])]
 
 
+def _extract_secondary(r):
+    # metrics.py가 secondary_metrics에 넣은 값(또는 score JSON 최상위의 추가 수치 키)을 뽑는다
+    out = {}
+    if not isinstance(r, dict):
+        return out
+    sm = r.get("secondary_metrics")
+    if isinstance(sm, dict):
+        for k, v in sm.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                out[str(k)] = v
+            elif isinstance(v, str) and v.strip() and len(v.strip()) <= 24:
+                out[str(k)] = v.strip()
+    for k, v in r.items():
+        if k not in SCORE_RESERVED and k not in out and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            out[str(k)] = v
+    return out
+
+
+def _fmt_secondary(sec, limit=5):
+    if not isinstance(sec, dict) or not sec:
+        return "-"
+    items = sorted(sec.items())
+    parts = [f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in items[:limit]]
+    if len(items) > limit:
+        parts.append(f"+{len(items) - limit}")
+    return ", ".join(parts).replace("|", "/")
+
+
 def case_table(cases):
     # 경우별 비교표 (마크다운). 누적표에는 그 값을 낸 시도 번호가 붙는다
+    has_sec = any(v.get("secondary_metrics") for v in cases.values())
+    sh = " Secondary |" if has_sec else ""
+    sd = "---|" if has_sec else ""
     if any("trend_ok" in v for v in cases.values()):   # 트랙 D: 주장마다 논문 값과 재현 값, 경향과 크기 수준
-        return ("| Claim | Paper Value | Repro Mean | SE | Seeds | Trend | Scale | Guard | Attempt |\n|---|---|---|---|---|---|---|---|---|\n"
-                + "".join(f"| {k} | {v.get('paper_value')} | {v['primary_metric']} | {v['spread']} | {v['n_seeds']} | "
-                          f"{v.get('trend_ok')} | {v.get('scale_ok')} | {v['guard_pass']} | {v.get('attempt', '')} |\n"
+        return (f"| Claim | Paper Value | Repro Mean | SE |{sh} Seeds | Trend | Scale | Guard | Attempt |\n"
+                f"|---|---|---|---|{sd}---|---|---|---|---|\n"
+                + "".join(f"| {k} | {v.get('paper_value')} | {v['primary_metric']} | {v['spread']} |"
+                          + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
+                          + f" {v['n_seeds']} | {v.get('trend_ok')} | {v.get('scale_ok')} | {v['guard_pass']} | {v.get('attempt', '')} |\n"
                           for k, v in sorted(cases.items())))
-    return (f"| Case | {CONTRACT.get('metric', 'metric')} Mean | SE | Seeds | Guard | Attempt |\n|---|---|---|---|---|---|\n"
-            + "".join(f"| {k} | {v['primary_metric']} | {v['spread']} | {v['n_seeds']} | {v['guard_pass']} | "
-                      f"{v.get('attempt', '')} |\n" for k, v in sorted(cases.items())))
+    return (f"| Case | {CONTRACT.get('metric', 'metric')} Mean | SE |{sh} Seeds | Guard | Attempt |\n"
+            f"|---|---|---|{sd}---|---|---|\n"
+            + "".join(f"| {k} | {v['primary_metric']} | {v['spread']} |"
+                      + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
+                      + f" {v['n_seeds']} | {v['guard_pass']} | {v.get('attempt', '')} |\n" for k, v in sorted(cases.items())))
 
 
 def summarize(per):
@@ -549,11 +623,21 @@ def summarize(per):
     cases = {}
     for name, runs in per.items():
         vals = nums(runs)
+        secs = [_extract_secondary(r) for r in runs]
+        sec = {}
+        for sk in sorted({k for d in secs for k in d}):
+            svals = [d[sk] for d in secs if sk in d]
+            snums = [x for x in svals if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)]
+            if snums:
+                sec[sk] = statistics.mean(snums)
+            elif svals:
+                sec[sk] = svals[0]
         cases[name] = {"guard_pass": all(r.get("guard_pass") for r in runs) and len(vals) == BUDGET["seeds"],
                        "primary_metric": statistics.mean(vals) if vals else None,
                        "spread": statistics.stdev(vals) / len(vals) ** 0.5 if len(vals) > 1 else None,
                        "n_seeds": len(vals), "wall_time_sec": statistics.mean(nums(runs, "wall_time_sec") or [0]),
                        "guard_reason": next((r.get("guard_reason", "") for r in runs if not r.get("guard_pass")), ""),
+                       **({"secondary_metrics": sec} if sec else {}),
                        **{k: all(r.get(k) for r in runs) for k in ("trend_ok", "scale_ok") if any(k in r for r in runs)},
                        **({"paper_value": next(r["paper_value"] for r in runs if "paper_value" in r)}
                           if any("paper_value" in r for r in runs) else {})}   # 트랙 D: 모든 시드에서 경향·크기 수준이 맞아야 참
@@ -1164,10 +1248,14 @@ def pilot_runs():
             **{c.get("id"): c.get("title", "") for c in sel.get("selected_candidates") or []},
             **{c.get("id"): c.get("claim", "") for c in claims()}}
     g4 = lambda x: f"{x:.4g}" if isinstance(x, float) else x
+    row_secs = {k: _extract_secondary(v) for k, v in rows.items()}
+    has_sec = any(row_secs.values())
+    sh, sd = (" secondary_metrics |" if has_sec else ""), ("---|" if has_sec else "")
     table = "Pilot: minimal smoke check (not a performance ranking)\n\n" \
-        "| case | description | status | guard_pass | primary_metric | wall_time_sec |\n|---|---|---|---|---|---|\n" + "".join(
-        f"| {k} | {str(what.get(k, ''))[:40]} | {v['status']} | {v.get('guard_pass')} | {g4(v.get('primary_metric'))} | "
-        f"{g4(v.get('wall_time_sec'))} |\n" for k, v in rows.items())
+        f"| case | description | status | guard_pass | primary_metric |{sh} wall_time_sec |\n|---|---|---|---|---|{sd}---|\n" + "".join(
+        f"| {k} | {str(what.get(k, ''))[:40]} | {v['status']} | {v.get('guard_pass')} | {g4(v.get('primary_metric'))} |"
+        + (f" {_fmt_secondary(row_secs[k])} |" if has_sec else "")
+        + f" {g4(v.get('wall_time_sec'))} |\n" for k, v in rows.items())
     (pilot / "pilot_table.md").write_text(table)
     return rows, table
 
@@ -1194,6 +1282,24 @@ def phase_pilot():
         raise Stop(f"No pilot signal: {why}\n{table}")
 
 
+def _pilot_auditor_slot():
+    # 잠금 전 채점 코드 감사자: 계획서에 명시되면 그것을 쓰고, 없으면 phase5_audit.auditors 등에서 builder와 다른 벤더를 고른다
+    st = STAGES["phase3_pilot"]
+    if st.get("auditor"):
+        return st["auditor"]
+    b_kin = kin(st["builder"])
+    for s in STAGES["phase5_audit"].get("auditors") or []:
+        if kin(s) != b_kin:
+            return s
+    for cand in (st.get("explainer"), STAGES["phase5_audit"].get("checker")):
+        if cand and kin(cand) != b_kin:
+            return cand
+    for _, s in slots_in(STAGES):
+        if kin(s) != b_kin:
+            return s
+    return None
+
+
 def explain_scoring():
     # 채점 코드가 실제로 하는 일을 다른 모델이 읽고 자연어로 설명한다. 사람이 코드를 읽지 않고 확인 단계에서 판단하도록.
     # explainer가 계획서에 없으면 metrics.py 원문을 보여 준다. 채점 코드가 바뀌었을 때만 다시 부른다
@@ -1201,6 +1307,7 @@ def explain_scoring():
     if not ex:
         return f"metrics.py\n```\n{read(EVAL / 'metrics.py')}\n```"
     codes = sorted(p for p in EVAL.iterdir() if p.suffix in (".py", ".sh"))
+    meta = {}
     if not out.exists() or any(p.stat().st_mtime > out.stat().st_mtime for p in codes):
         agent("explainer", ex, prompt("phase3_explain.md", tracks=",".join(TRACKS), spec=SPEC_TEXT,
                                       recon=read(OUT / "01_recon.md"),
@@ -1208,9 +1315,86 @@ def explain_scoring():
                                       contract=json.dumps(CONTRACT, ensure_ascii=False),
                                       pilot_check=(CFG.get("falsification") or {}).get("pilot_check", "-"),
                                       code="\n\n".join(f"### {p.name}\n```\n{read(p)}\n```" for p in codes)),
-              out, "readonly", human=True)
-    return (f"Scoring summary (by {ex['provider']}/{ex['model']}, read directly from scoring code):\n{read(out).strip()}\n\n"
+              out, "readonly", human=True, meta=meta)
+    else:
+        meta = _actual_meta(out, ex)
+    return (f"Scoring summary (by {_fmt_model(meta, ex, with_effort=False)}, read directly from scoring code):\n{read(out).strip()}\n\n"
             f"Source files: {EVAL}/ ({', '.join(p.name for p in codes)})")
+
+
+def audit_scoring():
+    # 채점 코드를 잠그기 전에 builder와 다른 벤더 모델이 채점 코드와 파일럿 결과를 사전 감사한다. 코드나 파일럿 표가 바뀌면 다시 돌린다
+    aud = _pilot_auditor_slot()
+    if not aud:
+        res = {"verdict": "pass", "fatal": [], "major": [], "auditor": None, "independence_warning": ""}
+        return "Pre-lock scoring audit skipped (no separate vendor/model configured).", res
+    out, jout = OUT / "03_pilot" / "pilot_audit.md", OUT / "03_pilot" / "pilot_audit.json"
+    codes = sorted(p for p in EVAL.iterdir() if p.suffix in (".py", ".sh"))
+    ptab = OUT / "03_pilot" / "pilot_table.md"
+    watch = codes + ([ptab] if ptab.exists() else [])
+    if not out.exists() or not jout.exists() or any(p.stat().st_mtime > out.stat().st_mtime for p in watch):
+        meta = {}
+        text = agent("pilot_auditor", aud, prompt(
+            "phase3_audit.md", tracks=",".join(TRACKS), spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
+            selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
+            contract=json.dumps(CONTRACT, ensure_ascii=False),
+            pilot_check=(CFG.get("falsification") or {}).get("pilot_check", "-"),
+            pilot_table=read(ptab, "none"), eval_dir=EVAL,
+            code="\n\n".join(f"### {p.name}\n```\n{read(p)}\n```" for p in codes)),
+            out, "readonly", human=True, meta=meta)
+        j = last_json(text)
+        if isinstance(j, dict):
+            fatal = [str(x) for x in (j.get("fatal") or [])]
+            major = [str(x) for x in (j.get("major") or [])]
+            verdict = "block" if fatal else ("warn" if major else str(j.get("verdict") or "pass").lower())
+            if verdict not in ("pass", "warn", "block"):
+                verdict = "warn"
+        else:
+            fatal, major, verdict = [], ["Pre-lock audit did not return structured verdict JSON; review 03_pilot/pilot_audit.md"], "warn"
+        eff_aud = meta if meta.get("provider") else aud
+        ind_warn = ""
+        if kin(eff_aud) == kin(STAGES["phase3_pilot"]["builder"]):
+            ind_warn = f"Pre-lock audit independence degraded: quota fallback ran on the same {UNIT} as builder ({_fmt_model(meta, aud, with_effort=False)})"
+        res = {"verdict": verdict, "fatal": fatal, "major": major, "auditor": eff_aud, "independence_warning": ind_warn}
+        jout.write_text(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        res = json.loads(jout.read_text())
+    who = _fmt_model(res.get("auditor"), aud, with_effort=False)
+    lines = [f"Pre-lock scoring audit (by {who}): {res.get('verdict', 'unknown').upper()}"]
+    if res.get("independence_warning"):
+        lines.append(f"  WARNING: {res['independence_warning']}")
+    for x in res.get("fatal") or []:
+        lines.append(f"  - [FATAL] {x}")
+    for x in res.get("major") or []:
+        lines.append(f"  - [MAJOR] {x}")
+    if not (res.get("fatal") or res.get("major")):
+        lines.append("  - No fatal or major scoring defects found.")
+    lines.append(f"Full pre-lock audit: {out}")
+    return "\n".join(lines), res
+
+
+def _write_pilot_caveats(aud_res, overridden=False):
+    # 승인 시점의 채점 코드 설명과 사전 감사 결과를 파일로 고정해 Phase 5 감사와 최종 보고서에 전달한다
+    codes = sorted(p.name for p in EVAL.iterdir() if p.suffix in (".py", ".sh"))
+    verdict = (aud_res or {}).get("verdict", "unknown").upper()
+    parts = [
+        "# Pilot Approval & Pre-Lock Scoring Record",
+        f"- Approved at: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"- Locked evaluation scripts: {', '.join(codes) or '(none)'}",
+        f"- Pre-lock audit verdict: {verdict}" + (" (approved by user despite fatal findings)" if overridden else ""),
+    ]
+    if (aud_res or {}).get("auditor"):
+        parts.append(f"- Pre-lock auditor: {_fmt_model(aud_res.get('auditor'))}")
+    if (aud_res or {}).get("independence_warning"):
+        parts.append(f"- Independence warning: {aud_res['independence_warning']}")
+    if (aud_res or {}).get("fatal"):
+        parts.append("\n## Unresolved Pre-Lock Fatal Findings\n" + "\n".join(f"- {x}" for x in aud_res["fatal"]))
+    if (aud_res or {}).get("major"):
+        parts.append("\n## Pre-Lock Major Caveats\n" + "\n".join(f"- {x}" for x in aud_res["major"]))
+    exp = read(OUT / "03_pilot" / "scoring_explained.md").strip()
+    if exp:
+        parts.append(f"\n## Scoring Explanation Shown at Approval\n{exp}")
+    (OUT / "03_pilot" / "pilot_caveats.md").write_text("\n".join(parts).strip() + "\n")
 
 
 def gate_input(a):
@@ -1221,6 +1405,7 @@ def gate_input(a):
     try:
         text = agent("gate_input", st.get("explainer") or st["builder"], prompt(
             "phase3_gate_input.md", input=a, explained=read(OUT / "03_pilot" / "scoring_explained.md", "none"),
+            pilot_audit=read(OUT / "03_pilot" / "pilot_audit.md", "none"),
             pilot=read(OUT / "03_pilot" / "pilot_table.md")), out, "readonly", human=True)
     except RuntimeError as e:
         print(f"Failed to invoke input classifier model ({e}). Please try again.", flush=True)
@@ -1232,14 +1417,23 @@ def gate_input(a):
 
 def phase_gate_pilot():
     while True:
+        exp_text = explain_scoring()
+        aud_text, aud_res = audit_scoring()
+        blocked = aud_res.get("verdict") == "block"
         say(f"[{RUN_ID}] Pilot complete. Review and approve the scoring harness.\n\n"
             f"{read(OUT / '03_pilot' / 'pilot_table.md')}\n"
-            f"Pilot check: {(CFG.get('falsification') or {}).get('pilot_check', '-')}\n\n{explain_scoring()}")
+            f"Pilot check: {(CFG.get('falsification') or {}).get('pilot_check', '-')}\n\n{exp_text}\n\n{aud_text}")
         while True:                                  # 그 밖의 글은 안내 모델이 읽고 실수, 질문, 수정 지시를 가린다
-            a = ask("Enter or y: lock & start main loop | q: stop | other text: ask or revise evaluation > ")
+            msg = ("Pre-lock audit flagged fatal issue(s). y: lock anyway | q: stop | other text: ask or revise evaluation > "
+                   if blocked else "Enter or y: lock & start main loop | q: stop | other text: ask or revise evaluation > ")
+            a = ask(msg)
+            if blocked and a == "":
+                print("Bare Enter is disabled when pre-lock audit is BLOCK. Type 'y' to lock anyway, 'q' to stop, or enter fix instructions.", flush=True)
+                continue
             if a.lower() in ("", "y", "q") or gate_input(a):
                 break
         if a.lower() in ("", "y"):
+            _write_pilot_caveats(aud_res, overridden=blocked)
             lock_eval()
             git("add", "-A")                             # 파일럿 코드를 기준 커밋으로 (Phase 4의 reset·clean이 지우지 않게)
             git("commit", "--allow-empty", "-q", "-m", "pilot: evaluation harness approved")
@@ -1250,8 +1444,10 @@ def phase_gate_pilot():
         if a.lower() == "q":
             raise Stop("Stopped by user at pilot approval checkpoint", by_user=True)
         try:
-            agent("builder", STAGES["phase3_pilot"]["builder"], prompt("phase3_fix.md", instruction=a, eval_dir=EVAL),
-                  OUT / "03_pilot" / f"fix_{time.strftime('%H%M%S')}.md", "full", env=BUILD_ENV)
+            agent("builder", STAGES["phase3_pilot"]["builder"], prompt(
+                "phase3_fix.md", instruction=a, eval_dir=EVAL,
+                pilot_audit=read(OUT / "03_pilot" / "pilot_audit.md", "none")),
+                OUT / "03_pilot" / f"fix_{time.strftime('%H%M%S')}.md", "full", env=BUILD_ENV)
         finally:
             shutil.rmtree(SELFTEST, ignore_errors=True)
         harness_check()
@@ -1393,16 +1589,16 @@ def phase_track_ab(track):
         save_state()
         if keep and re.search(r"^NEXT:\s*done\s*$", text, re.M | re.I) and it >= len(cands):   # 되돌려진 회차나 후보 잔여 시 done 무시
             if track == "A" and T.get("done_checks", 0) < 2 and it < BUDGET["max_iterations"]:
-                aud = STAGES["phase5_audit"]["auditors"][0]
+                aud, aud_meta = STAGES["phase5_audit"]["auditors"][0], {}
                 chk = agent("A_done_check", aud, prompt(
                     "track_a_done_check.md", spec=SPEC_TEXT, selected=read(OUT / "02_ideation" / "02_selected.json"),
                     comparison_all=read(MAIN / "comparison_all.md", "none"), notes=tail(notes, 60)),
-                    work / "done_check.md", "readonly")
+                    work / "done_check.md", "readonly", meta=aud_meta)
                 T["done_checks"] = T.get("done_checks", 0) + 1
                 if re.search(r"^VERDICT:\s*CONTINUE\b", chk, re.M | re.I):
                     m = re.search(r"^REASON:\s*(.+)", chk, re.M | re.I)
                     T["advice"] = (m[1].strip() if m else chk.strip()[-400:])
-                    print(f"  [Done check] Continuing ({aud['provider']}/{aud['model']}): {T['advice'][:200]}", flush=True)
+                    print(f"  [Done check] Continuing ({_fmt_model(aud_meta, aud, with_effort=False)}): {T['advice'][:200]}", flush=True)
                     save_state()
                     continue
                 save_state()
@@ -1440,6 +1636,87 @@ def phase_verdict_d():
             table=read(MAIN / "reproduction.md"), results=tail(MAIN / "results.tsv", 80), notes=tail(MAIN / "notes.md", 80),
             bad=", ".join(bad), author_code=CFG.get("author_code") or "none"),
               MAIN / "questions_for_authors.md", "readonly", human=True)
+
+
+# 두 측 95% Student-t 임계값 (df=1..30). df>30은 큰 자유도 근사식을 쓴다 (오차 < 1e-4)
+_T95_TABLE = {
+    1: 12.7062, 2: 4.3027, 3: 3.1824, 4: 2.7764, 5: 2.5706, 6: 2.4469, 7: 2.3646, 8: 2.3060, 9: 2.2622, 10: 2.2281,
+    11: 2.2010, 12: 2.1788, 13: 2.1604, 14: 2.1448, 15: 2.1314, 16: 2.1199, 17: 2.1098, 18: 2.1009, 19: 2.0930, 20: 2.0860,
+    21: 2.0796, 22: 2.0739, 23: 2.0687, 24: 2.0639, 25: 2.0595, 26: 2.0555, 27: 2.0518, 28: 2.0484, 29: 2.0452, 30: 2.0423,
+}
+
+
+def _t95(df):
+    return _T95_TABLE[df] if df in _T95_TABLE else 1.959964 + 2.37227 / df + 2.8225 / (df * df)
+
+
+def _is_baseline_id(mid, base_ids):
+    if mid.endswith("_noisy"):
+        return False
+    return (mid in base_ids or any(mid.startswith(f"{b}_") for b in base_ids)
+            or bool(re.match(r"^(?:base|baseline)(?:[_\-\d]|$)", mid, re.I)))
+
+
+def _paired_vs_baselines(per, fc, base_ids):
+    # 같은 regime과 같은 시드에서 각 후보와 최고 기준선의 짝지은 차이(후보 - 기준선)와 95% Student-t 신뢰구간을 계산한다
+    by_reg = {}
+    for k in per:
+        reg = k.split("@", 1)[1] if "@" in k else "main"
+        by_reg.setdefault(reg, []).append(k)
+    rows = []
+    for reg, keys in sorted(by_reg.items()):
+        bases = [k for k in keys if _is_baseline_id(k.split("@", 1)[0], base_ids)]
+        cands = [k for k in keys if k not in bases]
+        if not bases or not cands:
+            continue
+        valid_b = [b for b in bases if fc.get(b, {}).get("guard_pass") and fc[b].get("primary_metric") is not None]
+        if not valid_b:
+            valid_b = [b for b in bases if fc.get(b, {}).get("primary_metric") is not None]
+        if not valid_b:
+            continue
+        best_b = (max if DIRECTION == "higher_is_better" else min)(valid_b, key=lambda b: fc[b]["primary_metric"])
+        for ck in sorted(cands):
+            diffs = []
+            for cr, br in zip(per.get(ck, []), per.get(best_b, [])):
+                cv, bv = cr.get("primary_metric"), br.get("primary_metric")
+                if (isinstance(cv, (int, float)) and not isinstance(cv, bool) and math.isfinite(cv)
+                        and isinstance(bv, (int, float)) and not isinstance(bv, bool) and math.isfinite(bv)):
+                    diffs.append(cv - bv)
+            n = len(diffs)
+            mean_d = statistics.mean(diffs) if diffs else None
+            if n >= 2:
+                se = statistics.stdev(diffs) / (n ** 0.5)
+                half = _t95(n - 1) * se
+                lo, hi = mean_d - half, mean_d + half
+                if DIRECTION == "higher_is_better":
+                    verdict = "better (95% CI > 0)" if lo > 0 else ("worse (95% CI < 0)" if hi < 0 else "indistinguishable (95% CI includes 0)")
+                else:
+                    verdict = "better (95% CI < 0)" if hi < 0 else ("worse (95% CI > 0)" if lo > 0 else "indistinguishable (95% CI includes 0)")
+            else:
+                se, lo, hi, verdict = None, None, None, "insufficient pairs (n < 2)"
+            if not (fc.get(ck, {}).get("guard_pass") and fc.get(best_b, {}).get("guard_pass")):
+                verdict += " [guard FAIL]"
+            rows.append({
+                "regime": reg, "candidate": ck.split("@", 1)[0], "baseline": best_b.split("@", 1)[0],
+                "candidate_case": ck, "baseline_case": best_b, "diff_mean": mean_d, "paired_se": se,
+                "ci_low": lo, "ci_high": hi, "n_pairs": n, "verdict": verdict,
+            })
+    return rows
+
+
+def _paired_table(rows):
+    if not rows:
+        return ""
+    g4 = lambda x: f"{x:.4g}" if isinstance(x, float) else "-"
+    head = (f"\n\n## Paired Difference vs Best Baseline per Regime (95% t-CI)\n\n"
+            f"Direction: {DIRECTION}. Diff = Candidate - Best Baseline on matched seeds (two-sided 95% Student-t CI; df = n - 1).\n\n"
+            "| Regime | Candidate | Best Baseline | Diff Mean | Paired SE | 95% CI | Pairs | Verdict |\n"
+            "|---|---|---|---|---|---|---|---|\n")
+    body = "".join(
+        f"| {r['regime']} | {r['candidate']} | {r['baseline']} | {g4(r['diff_mean'])} | {g4(r['paired_se'])} | "
+        + (f"[{g4(r['ci_low'])}, {g4(r['ci_high'])}]" if r["ci_low"] is not None else "-")
+        + f" | {r['n_pairs']} | {r['verdict']} |\n" for r in rows)
+    return head + body
 
 
 # ---- Phase 4 끝: 결론 수치를 위한 마지막 측정 (모델 호출 없음)
@@ -1501,12 +1778,21 @@ def phase_final_test_a():
     verify_locks()
     fc = summarize(per)
     (MAIN / "final_test.json").write_text(json.dumps(fc, ensure_ascii=False, indent=2))
+    sel = json.loads(read(OUT / "02_ideation" / "02_selected.json", "{}"))
+    base_ids = {str(b.get("id")) for b in (sel.get("sota_baselines") or []) if b.get("id")}
+    pair_rows = _paired_vs_baselines(per, fc, base_ids)
+    if pair_rows:
+        (MAIN / "final_test_pairs.json").write_text(json.dumps(pair_rows, ensure_ascii=False, indent=2))
     m = CONTRACT.get("metric", "metric")
+    has_sec = any(v.get("secondary_metrics") for v in fc.values())
+    sh, sd = (" Final Secondary |" if has_sec else ""), ("---|" if has_sec else "")
     (MAIN / "final_test.md").write_text(
         f"Final holdout test (unseen inputs, seeds {seeds[0]}..{seeds[-1]})\n\n"
-        f"| Case | Val {m} Mean | Final {m} Mean | Final SE | Seeds | Guard | Attempt |\n|---|---|---|---|---|---|---|\n"
-        + "".join(f"| {k} | {cases[k]['primary_metric']} | {v['primary_metric']} | {v['spread']} | {v['n_seeds']} | "
-                  f"{v['guard_pass']} | {cases[k]['attempt']} |\n" for k, v in sorted(fc.items())))
+        f"| Case | Val {m} Mean | Final {m} Mean | Final SE |{sh} Seeds | Guard | Attempt |\n|---|---|---|---|{sd}---|---|---|\n"
+        + "".join(f"| {k} | {cases[k]['primary_metric']} | {v['primary_metric']} | {v['spread']} |"
+                  + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
+                  + f" {v['n_seeds']} | {v['guard_pass']} | {cases[k]['attempt']} |\n" for k, v in sorted(fc.items()))
+        + _paired_table(pair_rows))
 
 
 def phase_confirm_b():
@@ -1625,15 +1911,49 @@ def phase_track_c():
 
 # ---- Phase 5: 다른 계열 모델의 감사 → 보고서
 def _prioritized_files():
-    # 400개 절단 시 최종 결과와 핵심 요약 파일이 잘리지 않도록 먼저 배치한다
-    all_f = sorted(str(p.relative_to(REPO)) for p in OUT.rglob("*")
-                   if p.is_file() and p.suffix in (".json", ".tsv", ".csv", ".log", ".md", ".py", ".sh"))
+    # 핵심 파일 경로는 그대로 나열하고, 나머지 파일은 폴더 단위로 요약해 400개 절단으로 뒤 회차가 누락되는 문제를 막는다
+    exts = {".json", ".tsv", ".csv", ".log", ".md", ".py", ".sh"}
+    all_p = sorted(p for p in OUT.rglob("*") if p.is_file() and p.suffix in exts and p.relative_to(OUT).parts[0] != "05_audit")
     key_names = {"01_recon.md", "02_selected.json", "01_claims_selected.json", "pilot_table.md",
-                 "comparison_all.md", "final_test.md", "final_test.json", "B_confirm.md", "B_confirm.json",
-                 "reproduction.md", "reproduction.json", "questions_for_authors.md", "results.tsv", "notes.md"}
-    prio = [f for f in all_f if Path(f).name in key_names or "/evaluation/" in f or "round_" in Path(f).name]
-    rest = [f for f in all_f if f not in set(prio)]
-    return (prio + rest)[:400]
+                 "scoring_explained.md", "pilot_audit.md", "pilot_audit.json", "pilot_caveats.md",
+                 "comparison_all.md", "final_test.md", "final_test.json", "final_test_pairs.json", "B_confirm.md", "B_confirm.json",
+                 "reproduction.md", "reproduction.json", "questions_for_authors.md", "results.tsv", "notes.md", "env.txt"}
+    iter_summary_names = {"comparison.md", "score.json", "run.sh", "agent.md", "proof.md", "refute.md", "done_check.md"}
+    prio, rest = [], []
+    for p in all_p:
+        parts = p.relative_to(OUT).parts
+        is_key = len(parts) <= 2 and p.name in key_names
+        is_eval_script = len(parts) == 2 and parts[0] == "evaluation" and p.suffix in (".py", ".sh")
+        is_iter_summary = len(parts) == 3 and parts[0] == "04_main" and (
+            p.name in iter_summary_names or bool(re.fullmatch(r"round_\d+_verdict\.json", p.name)))
+        is_round_top = len(parts) == 2 and parts[0] == "04_main" and bool(re.fullmatch(r"round_\d+_verdict\.json", p.name))
+        if is_key or is_eval_script or is_iter_summary or is_round_top:
+            prio.append(str(p.relative_to(REPO)))
+        else:
+            rest.append(p)
+    lines = ["[Key files]"] + (prio or ["(none)"])
+    if rest:
+        groups = {}
+        for p in rest:
+            rel = p.relative_to(OUT)
+            g = Path(*rel.parts[:2]) if len(rel.parts) > 2 else rel.parent
+            groups.setdefault(g, []).append(p)
+        lines.append("")
+        lines.append("[Additional files by directory]")
+        for g in sorted(groups):
+            ps = groups[g]
+            ext_counts, subdirs = {}, set()
+            for p in ps:
+                ext_counts[p.suffix] = ext_counts.get(p.suffix, 0) + 1
+                sub = p.relative_to(OUT / g).parts
+                if len(sub) > 1:
+                    subdirs.add(sub[0])
+            ext_str = ", ".join(f"{n} {e}" for e, n in sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+            sub_str = (f"; subdirs: {', '.join(sorted(subdirs)[:8])}" + (f" (+{len(subdirs) - 8})" if len(subdirs) > 8 else "")) if subdirs else ""
+            samples = [str(p.relative_to(OUT / g)) for p in ps[:3]]
+            sample_str = f"; e.g. {', '.join(samples)}" if samples else ""
+            lines.append(f"- {(OUT / g).relative_to(REPO)}/ ({len(ps)} files: {ext_str}{sub_str}{sample_str})")
+    return lines
 
 
 def phase_audit():
@@ -1642,27 +1962,41 @@ def phase_audit():
     verdicts = "\n".join(f"{p.name}: {p.read_text()}" for p in sorted(MAIN.glob("round_*_verdict.json"))) or "없음"
     final = "\n\n".join(read(MAIN / f) for f in ("final_test.md", "B_confirm.md", "reproduction.md",
                                                  "questions_for_authors.md") if (MAIN / f).exists()) or "없음"
+    pilot_caveats = read(OUT / "03_pilot" / "pilot_caveats.md") or read(OUT / "03_pilot" / "scoring_explained.md") or "없음"
     ctx = dict(spec=SPEC_TEXT, tracks=",".join(TRACKS), files="\n".join(files), results=tail(MAIN / "results.tsv", 80),
                verdicts=verdicts, selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
-               out_dir=OUT, final=final)
-    texts = parallel([(s, prompt("phase5_audit.md", **ctx), OUT / "05_audit" / f"auditor_{i:02d}.md", "readonly", True)
+               out_dir=OUT, final=final, pilot_caveats=pilot_caveats)
+    aud_metas = [{} for _ in st["auditors"]]
+    texts = parallel([(s, prompt("phase5_audit.md", **ctx), OUT / "05_audit" / f"auditor_{i:02d}.md", "readonly", True, aud_metas[i - 1])
                       for i, s in enumerate(st["auditors"], 1)])
-    (OUT / "05_audit.md").write_text("\n\n".join(
-        f"# auditor_{i:02d} ({s['provider']}/{s['model']}/{s['effort']})\n\n{t}"
-        for i, (s, t) in enumerate(zip(st["auditors"], texts), 1)))
+    actual_kins = [kin(m if m.get("provider") else s) for s, m in zip(st["auditors"], aud_metas)]
+    ind_warns = []
+    if len(actual_kins) > 1 and len(set(actual_kins)) < len(actual_kins):
+        labels = ", ".join(f"auditor_{i:02d}={_fmt_model(m, s, with_effort=False)}"
+                           for i, (s, m) in enumerate(zip(st["auditors"], aud_metas), 1))
+        ind_warns.append(f"Audit independence degraded: quota fallback caused multiple auditors to run on the same {UNIT} ({labels})")
+    overlap = MAIN_KINS & set(actual_kins)
+    if overlap:
+        ov_str = ", ".join("/".join(k) if SOLO else k for k in sorted(overlap))
+        ind_warns.append(f"Audit independence degraded: quota fallback caused an auditor to share {UNIT} with the main-loop model ({ov_str})")
+    warn_head = ("> **WARNING**: " + " | ".join(ind_warns) + "\n\n") if ind_warns else ""
+    (OUT / "05_audit.md").write_text(warn_head + "\n\n".join(
+        f"# auditor_{i:02d} ({_fmt_model(m, s)})\n\n{t}"
+        for i, (s, m, t) in enumerate(zip(st["auditors"], aud_metas, texts), 1)))
     items, unformatted = [], []                         # 치명 지적. 완료 알림에 reporter의 판단과 함께 띄운다
-    for i, (s, t) in enumerate(zip(st["auditors"], texts), 1):
-        who, j = f"auditor_{i:02d} ({s['provider']}/{s['model']})", last_json(t)
+    for i, (s, m, t) in enumerate(zip(st["auditors"], aud_metas, texts), 1):
+        who, j = f"auditor_{i:02d} ({_fmt_model(m, s, with_effort=False)})", last_json(t)
         if isinstance(j, dict) and isinstance(j.get("fatal"), list):
             items += [{"who": who, "text": str(x)} for x in j["fatal"]]
         else:
             unformatted.append(who)
     verify_locks()
+    rep_meta = {}
     text = agent("reporter", st["reporter"], prompt(
         "phase5_report.md", **ctx, critique=read(OUT / "05_audit.md"), notes=tail(MAIN / "notes.md", 80),
         env=read(OUT / "env.txt")[:3000],
         fatal="".join(f"{n}. {x['who']}: {x['text']}\n" for n, x in enumerate(items, 1)) or "없음"),
-        OUT / "06_report.md", "readonly", human=True)
+        OUT / "06_report.md", "readonly", human=True, meta=rep_meta)
     blocks = JUDGE_RE.findall(text)                     # 판단 블록은 알림용이라 보고서에서 뗀다
     (OUT / "06_report.md").write_text(JUDGE_RE.sub("\n\n", text).strip() + "\n")
     if items:
@@ -1673,9 +2007,10 @@ def phase_audit():
         for n, x in enumerate(items, 1):
             x["verdict"], x["note"] = got.get(n, (None, ""))
     (OUT / "05_audit" / "fatal.json").write_text(
-        json.dumps({"items": items, "unformatted": unformatted}, ensure_ascii=False, indent=2))
+        json.dumps({"items": items, "unformatted": unformatted, "auditors": aud_metas,
+                    "independence_warnings": ind_warns}, ensure_ascii=False, indent=2))
     if st.get("checker"):
-        check_report(st["checker"], ctx)
+        check_report(st["checker"], ctx, rep_meta=rep_meta)
 
 
 NUM_RE = re.compile(r"(?<![\w.])-?(?:\d+\.\d+(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)(?![\w.])")
@@ -1693,7 +2028,7 @@ def unmatched_numbers(report):
                 m = re.match(r"([ABD])(\d+)", cols[0])
                 if m:
                     kept_dirs.add(f"{m[1]}_iter_{int(m[2]):02d}")
-    top_names = {"comparison_all.md", "final_test.md", "final_test.json", "B_confirm.md", "B_confirm.json",
+    top_names = {"comparison_all.md", "final_test.md", "final_test.json", "final_test_pairs.json", "B_confirm.md", "B_confirm.json",
                  "pilot_table.md", "reproduction.md", "reproduction.json"}
     srcs = []
     for p in OUT.rglob("*"):
@@ -1725,18 +2060,19 @@ def unmatched_numbers(report):
     return out
 
 
-def check_report(ch, ctx):
+def check_report(ch, ctx, rep_meta=None):
     # 보고서를 다른 벤더 모델이 결과 파일과 대조한다. 검토자는 고칠 문장(원문 그대로)과 고친 문장만 내고,
-    # 제어기가 그 문장만 바꾼다(나머지 글은 그대로). 고친 내용은 보고서 끝 '검토 기록'에 남긴다
+    # 제어기가 그 문장만 바꾼다(나머지 글은 그대로). 원문 불일치로 빠진 수정안이 있으면 한 번만 다시 묻는다.
     draft = read(OUT / "06_report.md")
     (OUT / "06_report_draft.md").write_text(draft)
     miss = unmatched_numbers(draft)
+    ch_meta = {}
     try:
         _, fixes = agent_json("checker", ch, prompt("phase5_check.md", **ctx, report=draft,
                                                     comparison=read(MAIN / "comparison_all.md", "없음"),
                                                     unmatched=", ".join(miss[:80]) or "없음",
                                                     fatal_json=read(OUT / "05_audit" / "fatal.json", "없음")),
-                              OUT / "05_audit" / "report_check.md", "readonly", parse_fixes, FIX_SCHEMA)
+                              OUT / "05_audit" / "report_check.md", "readonly", parse_fixes, FIX_SCHEMA, meta=ch_meta)
     except ValueError:
         fixes = None
     rep, done, missed = draft, [], []
@@ -1746,13 +2082,53 @@ def check_report(ch, ctx):
             done.append(f)
         else:
             missed.append(f)
-    who = f"{ch['provider']}/{ch['model']}"
+    retried, retry_applied, omitted = False, 0, []
+    if missed:
+        retried = True
+        orig_missed = list(missed)
+        try:
+            _, rfixes = agent_json("checker_retry", ch, prompt(
+                "phase5_check_retry.md", missed=json.dumps(orig_missed, ensure_ascii=False, indent=2), report=rep),
+                OUT / "05_audit" / "report_check_retry.md", "readonly", parse_fixes, FIX_SCHEMA)
+        except ValueError:
+            rfixes = None
+        if rfixes is not None:
+            still_missed, matched_keys = [], set()
+            for f in rfixes:
+                if f["find"] and f["find"] in rep:
+                    rep = rep.replace(f["find"], f["replace"], 1)
+                    done.append(f)
+                    retry_applied += 1
+                else:
+                    still_missed.append(f)
+                matched_keys.add((f.get("replace", "").strip(), f.get("why", "").strip()))
+            for orig in orig_missed:
+                key = (orig.get("replace", "").strip(), orig.get("why", "").strip())
+                if key not in matched_keys and not any(
+                        orig.get("why", "").strip() and orig.get("why", "").strip() == f.get("why", "").strip()
+                        for f in rfixes):
+                    omitted.append(orig)
+            missed = still_missed
+    eff_ch = ch_meta if ch_meta.get("provider") else ch
+    eff_rep = rep_meta if isinstance(rep_meta, dict) and rep_meta.get("provider") else STAGES["phase5_audit"]["reporter"]
+    ind_note = ""
+    if kin(eff_ch) == kin(eff_rep):
+        ind_note = f" (WARNING: quota fallback caused checker to share {UNIT} with reporter)"
+        fpath = OUT / "05_audit" / "fatal.json"
+        if fpath.exists():
+            fj = json.loads(fpath.read_text())
+            fj.setdefault("independence_warnings", []).append(
+                f"Checker independence degraded: quota fallback caused checker ({_fmt_model(ch_meta, ch, with_effort=False)}) to share {UNIT} with reporter")
+            fpath.write_text(json.dumps(fj, ensure_ascii=False, indent=2))
+    who = _fmt_model(ch_meta, ch, with_effort=False) + ind_note
     if fixes is None:
         log = f"Checker: {who}. Could not parse fixes JSON; report left unchanged."
     else:
-        log = f"Checker: {who}. Cross-checked numbers and conclusions against raw files ({len(done)} fix(es) applied).\n" + "".join(
+        retry_note = f" (including {retry_applied} applied on 1 retry)" if retried else ""
+        log = f"Checker: {who}. Cross-checked numbers and conclusions against raw files ({len(done)} fix(es) applied{retry_note}).\n" + "".join(
             f"- \"{f['find']}\" -> \"{f['replace']}\" ({f.get('why', '')})\n" for f in done) + "".join(
-            f"- Unapplied fix (exact text not found in report): \"{f['find']}\" ({f.get('why', '')})\n" for f in missed)
+            f"- Unapplied fix (exact text not found in report): \"{f['find']}\" ({f.get('why', '')})\n" for f in missed) + "".join(
+            f"- Unapplied fix (omitted on retry): \"{f['find']}\" ({f.get('why', '')})\n" for f in omitted)
     (OUT / "06_report.md").write_text(f"{rep.rstrip()}\n\n## Report Verification Log\n\n{log}")
 
 
@@ -1855,7 +2231,9 @@ def phase_final():
         f"- {x['who']}: {x['text']}\n  -> reporter: "
         + (f"{x['verdict']}. {x['note']}\n" if x.get("verdict") else "no verdict; check Section 4 of report\n") for x in items)
         + "\n" if items else "") \
-        + "".join(f"{who}: fatal list not returned in expected format; check 05_audit.md\n\n" for who in fatal.get("unformatted") or [])
+        + "".join(f"{who}: fatal list not returned in expected format; check 05_audit.md\n\n" for who in fatal.get("unformatted") or []) \
+        + "".join(f"Warning: {w}\n" for w in fatal.get("independence_warnings") or []) \
+        + ("\n" if fatal.get("independence_warnings") else "")
     warn += "".join(f"Note: {a}\n" for a in ADAPT) + ("\n" if ADAPT else "")
     say(f"[{RUN_ID}] Completed\n{warn}Report: {OUT / '06_report.md'}\n\n{(rep[:heads[1]] if len(heads) > 1 else rep[:3000]).strip()}"
         + (f"\n\n**Questions for authors**\n{read(MAIN / 'questions_for_authors.md')[:1500].strip()}"
