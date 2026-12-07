@@ -1352,10 +1352,10 @@ def pilot_runs():
     g4 = lambda x: f"{x:.4g}" if isinstance(x, float) else x
     row_secs = {k: _extract_secondary(v) for k, v in rows.items()}
     has_sec = any(row_secs.values())
-    sh, sd = (" secondary_metrics |" if has_sec else ""), ("---|" if has_sec else "")
+    sh, sd = (" Secondary |" if has_sec else ""), ("---|" if has_sec else "")
     table = "Pilot: minimal smoke check (not a performance ranking)\n\n" \
-        f"| case | description | status | guard_pass | primary_metric |{sh} wall_time_sec |\n|---|---|---|---|---|{sd}---|\n" + "".join(
-        f"| {k} | {str(what.get(k, ''))[:40]} | {v['status']} | {v.get('guard_pass')} | {g4(v.get('primary_metric'))} |"
+        f"| Case | Description | Status | Guard | Metric |{sh} Time(s) |\n|---|---|---|---|---|{sd}---|\n" + "".join(
+        f"| {k} | {str(what.get(k, ''))[:40] or '-'} | {v['status']} | {'PASS' if v.get('guard_pass') else 'FAIL'} | {g4(v.get('primary_metric'))} |"
         + (f" {_fmt_secondary(row_secs[k])} |" if has_sec else "")
         + f" {g4(v.get('wall_time_sec'))} |\n" for k, v in rows.items())
     (pilot / "pilot_table.md").write_text(table)
@@ -1467,11 +1467,15 @@ def audit_scoring():
     lines = [f"Pre-lock scoring audit (by {who}): {res.get('verdict', 'unknown').upper()}"]
     if res.get("independence_warning"):
         lines.append(f"  WARNING: {res['independence_warning']}")
-    for x in res.get("fatal") or []:
-        lines.append(f"  - [FATAL] {x}")
-    for x in res.get("major") or []:
-        lines.append(f"  - [MAJOR] {x}")
-    if not (res.get("fatal") or res.get("major")):
+    clip = lambda s, n: (str(s).strip()[:n - 3] + "...") if len(str(s).strip()) > n else str(s).strip()
+    fatals, majors = res.get("fatal") or [], res.get("major") or []
+    for x in fatals:
+        lines.append(f"  - [FATAL] {clip(x, 240)}")
+    for x in majors[:5]:
+        lines.append(f"  - [MAJOR] {clip(x, 200)}")
+    if len(majors) > 5:
+        lines.append(f"  - (+{len(majors) - 5} more major items; see {out.name})")
+    if not (fatals or majors):
         lines.append("  - No fatal or major scoring defects found.")
     lines.append(f"Full pre-lock audit: {out}")
     return "\n".join(lines), res
@@ -1610,6 +1614,28 @@ def _format_act2_plan(rev, user_dir=""):
     return "\n".join(parts)
 
 
+def _mid_review_table(cases, max_rows=12):
+    # 중간 연구 리뷰 알림용 1막 결과 요약 표 (Slack 네이티브 table 블록으로 렌더링됨)
+    if not cases:
+        return ""
+    sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")
+    desc = {**{b.get("id"): b.get("name", "") for b in sel.get("sota_baselines") or []},
+            **{c.get("id"): c.get("title", "") for c in sel.get("selected_candidates") or []}}
+    # main 구간(@ 없음)을 먼저 보여 주고, 나머지는 이름순으로 채워 최대 max_rows행까지 표시
+    ordered = sorted(cases.items(), key=lambda kv: ("@" in kv[0], kv[0]))
+    shown = ordered[:max_rows]
+    g4 = lambda x: f"{x:.4g}" if isinstance(x, (int, float)) else str(x)
+    lines = ["| Case | Description | Mean | SE | Guard |", "|---|---|---|---|---|"]
+    for k, v in shown:
+        base_id = k.split("@", 1)[0]
+        d = str(desc.get(base_id, ""))[:36] or "-"
+        guard = "PASS" if v.get("guard_pass") else "FAIL"
+        lines.append(f"| {k} | {d} | {g4(v.get('primary_metric'))} | {g4(v.get('spread'))} | {guard} |")
+    if len(ordered) > max_rows:
+        lines.append(f"\n(+{len(ordered) - max_rows} more rows in 04_main/comparison_all.md)")
+    return "\n".join(lines)
+
+
 def _run_mid_review_a(T):
     # 트랙 A 1막 종료 후 중간 연구 리뷰 및 피벗 게이트.
     # 이미 mid_review.json이 최신 상태로 있으면(--resume으로 사람 입력에서 재개 시) 디렉터 모델 호출을 재사용한다.
@@ -1648,20 +1674,23 @@ def _run_mid_review_a(T):
     verdict = str(rev.get("verdict") or "deepen").lower()
     summary_lines = [
         f"[{RUN_ID}] Track A Mid-Run Research Review (after iter {T['iter']}/{BUDGET['max_iterations']}, {remaining} left)",
-        f"Director ({who}): {verdict.upper()} | message level: {rev.get('message_level', 'unknown')}",
+        f"Director ({who}): {verdict.upper()}",
         f"Diagnosis: {rev.get('diagnosis', '-')}",
         f"Act 2 focus: {rev.get('act2_focus', '-')}",
     ]
+    tbl = _mid_review_table(T.get("cases") or {})
+    if tbl:
+        summary_lines.append("\n**Act 1 Results**\n" + tbl)
     if rev.get("new_candidates"):
-        summary_lines.append("Proposed 2nd-gen candidates:")
+        summary_lines.append("\n**Proposed 2nd-gen candidates**")
         for c in rev["new_candidates"]:
             if isinstance(c, dict):
-                summary_lines.append(f"  - {c.get('id', 'P2')}: {c.get('title', '')} (fixes: {c.get('fixes_failure', '')})")
+                summary_lines.append(f"- {c.get('id', 'P2')}: {c.get('title', '')} (fixes: {c.get('fixes_failure', '')})")
     if rev.get("crucial_experiments"):
-        summary_lines.append("Crucial Act 2 experiments:")
+        summary_lines.append("\n**Crucial Act 2 experiments**")
         for e in rev["crucial_experiments"][:5]:
-            summary_lines.append(f"  - {e}")
-    summary_lines.append(f"Full review: {out_md}")
+            summary_lines.append(f"- {e}")
+    summary_lines.append(f"\nFull review: {out_md}")
     banner = "\n".join(summary_lines)
     notes = MAIN / "notes.md"
     if MID_REVIEW_GATE == "ask":

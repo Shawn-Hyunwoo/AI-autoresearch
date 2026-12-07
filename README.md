@@ -95,7 +95,12 @@ defaults.yaml이 없으면 같은 프로젝트의 직전 계획서를, 그것도
    ln -s ~/autoresearch/commands/research-spec.md ~/.claude/commands/research-spec.md
    ```
 4. 제어기를 돌릴 python에 PyYAML을 설치합니다(`pip install pyyaml`).
-5. (선택) Slack 웹훅 주소를 `~/.config/autoresearch/slack_webhook`(권한 600)에 저장합니다. 절차는 설계 문서 부록에 있습니다.
+5. (선택) Slack 알림 연동: [Slack Apps](https://api.slack.com/apps)에서 앱을 만들고 **Incoming Webhooks**를 켜 채널용 웹훅 URL을 발급받은 뒤, 권한 600 파일에 저장합니다(또는 환경변수 `SLACK_WEBHOOK_URL` 사용). 파일럿, 중간 리뷰, 완료 알림이 표와 함께 전송되며, 설정하지 않아도 실행은 정상 진행됩니다.
+   ```bash
+   mkdir -p ~/.config/autoresearch && chmod 700 ~/.config/autoresearch
+   read -rs -p "Webhook URL: " U && printf '%s' "$U" > ~/.config/autoresearch/slack_webhook && chmod 600 ~/.config/autoresearch/slack_webhook; unset U
+   python -c "import sys, os; sys.path.insert(0, os.path.expanduser('~/autoresearch')); import notify; print(notify.send('Slack 연동 테스트'))"
+   ```
 6. `providers.yaml`의 모델 ID를 자기 계정에서 쓸 수 있는 것으로 맞춥니다.
 
 ### 사용
@@ -216,7 +221,12 @@ Without defaults.yaml, `/research-spec` uses the latest previous spec of the sam
    ln -s ~/autoresearch/commands/research-spec.md ~/.claude/commands/research-spec.md
    ```
 4. Install PyYAML in the python that runs the controller (`pip install pyyaml`).
-5. (Optional) Put a Slack webhook URL in `~/.config/autoresearch/slack_webhook` (mode 600). Steps are in the appendix of the design document.
+5. (Optional) Slack notifications: create an app at [Slack Apps](https://api.slack.com/apps), enable **Incoming Webhooks** for a channel, and save the webhook URL to a mode-600 file (or set `SLACK_WEBHOOK_URL`). Pilot, mid-run review, and completion notices are sent with tables; runs still work without it.
+   ```bash
+   mkdir -p ~/.config/autoresearch && chmod 700 ~/.config/autoresearch
+   read -rs -p "Webhook URL: " U && printf '%s' "$U" > ~/.config/autoresearch/slack_webhook && chmod 600 ~/.config/autoresearch/slack_webhook; unset U
+   python -c "import sys, os; sys.path.insert(0, os.path.expanduser('~/autoresearch')); import notify; print(notify.send('Slack connection test'))"
+   ```
 6. Set the model IDs in `providers.yaml` to ones your accounts can use.
 
 ### Usage
