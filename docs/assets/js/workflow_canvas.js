@@ -458,14 +458,11 @@
           ctx.fillText(lbl, bx + segW / 2, cy + 4, segW - 8);
         });
       } else if (stepIdx === 8) {
-        // Phase 5: audit checks tick off (9 common for A/B/C, 9+1 for Track D)
-        const totalChecks = sc.track === "D" ? 10 : 9;
+        // Phase 5: audit checks tick off (9 common for B/C, 9+1 for Track A and Track D)
+        const totalChecks = (sc.track === "A" || sc.track === "D") ? 10 : 9;
         const lit = playing ? Math.min(totalChecks, Math.floor(prog * (totalChecks + 2)) + 1) : totalChecks;
-        drawRightStatus(
-          lang === "ko"
-            ? (lit + "/" + totalChecks + (sc.track === "D" ? " 감사 항목 (공통 9 + D 1)" : " 공통 감사 항목"))
-            : (lit + "/" + totalChecks + (sc.track === "D" ? " audit checks (9 + 1)" : " common audit checks"))
-        );
+        const auditLabel = lang === "ko" ? " 감사 항목" : " audit checks";
+        drawRightStatus(lit + "/" + totalChecks + auditLabel);
         const r = innerW < 300 ? 8 : 10;
         const step = (innerW - r * 2 - 4) / (totalChecks - 1);
         for (let i = 0; i < totalChecks; i++) {

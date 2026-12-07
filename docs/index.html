@@ -123,11 +123,11 @@
           </div>
           <div class="spec-item">
             <dt data-i18n="stat_gates_label">Human checkpoints</dt>
-            <dd data-i18n="stat_gates_sub">3 in A and B, 2 to 4 in C, 4 in D</dd>
+            <dd data-i18n="stat_gates_sub">2 to 4 per track</dd>
           </div>
           <div class="spec-item">
             <dt data-i18n="stat_audit_label">Audit checks</dt>
-            <dd data-i18n="stat_audit_sub">9 common, 1 more in Track D</dd>
+            <dd data-i18n="stat_audit_sub">9 or 10 per track</dd>
           </div>
         </dl>
       </div>
@@ -263,13 +263,13 @@
               <span class="track-badge" data-i18n="badge_a">Track A</span>
             </div>
             <p class="track-card-desc" data-i18n="tc_a_desc">
-              Benchmarks candidates against baselines across multiple seeds for mean and standard error, runs a rival-vendor check for missing controls before stopping, and re-scores kept models on an unseen final holdout set with zero LLM calls.
+              Starts with a small diagnostic probe of baseline failures and a claim tree (utility, mechanism, boundary), then runs a two-act loop with a rival-director mid-run pivot or deepening review. Headline numbers are re-scored on an unseen holdout with paired 95% CIs and zero LLM calls.
             </p>
             <div class="mini-canvas-wrap">
               <canvas id="demo-canvas-a" aria-label="Track A real Monte Carlo normalized RMSE chart"></canvas>
             </div>
             <div class="track-card-foot">
-              <span data-i18n="tc_a_tag1">Multi-seed mean and SE</span>
+              <span data-i18n="tc_a_tag1">Diagnostic, 2-act pivot, paired 95% CI</span>
               <a class="link-real-cta" href="demos.html#track-a-general" data-i18n="tc_a_real">Inspect 2 real runs</a>
             </div>
           </article>
@@ -402,7 +402,7 @@
             <div class="sg-text">
               <h3 data-i18n="sg4_title">Cross-vendor checks and quota fallback</h3>
               <p data-i18n="sg4_desc">
-                Startup enforces different vendors (or models in single-vendor setups) across 4 pairs: auditors vs writers, refuter vs prover, checker vs reporter, and paper cross-reader vs reader (debate critics separate when available). Two consecutive failures escalate the model; quota fallbacks keep runs going and are logged in state.json.
+                Separates writers from checkers (auditors, refuters, report checkers, pre-lock scoring auditors, and mid-run directors) across rival vendors (or models in single-vendor setups). Two consecutive failures escalate the model with rival-model advice, and actual models, fallbacks, and checker retries are logged in state.json.
               </p>
             </div>
             <div class="vendor-triangle mono">
@@ -418,7 +418,7 @@
             <div class="sg-text">
               <h3 data-i18n="sg5_title">Post-loop re-check and cross-run lessons</h3>
               <p data-i18n="sg5_desc">
-                In Tracks A and B, headline numbers come from a post-loop re-measurement with zero LLM calls (unseen holdout in A, 2x direct comparison in B). Dropped ideas, failed guards, and fatal audit findings are appended as concise records in lessons.md for future runs.
+                Headline numbers come from a post-loop re-measurement with zero LLM calls (including paired 95% CIs in Track A), while prompt snapshots keep resumed runs consistent. Rejection reasons, fatal audit findings, and confirmed mechanisms accumulate in lessons.md for future runs.
               </p>
             </div>
             <div class="lessons-flow mono">
@@ -432,18 +432,19 @@
         </div>
 
         <details class="audit-checklist" id="audit-checks">
-          <summary data-i18n="ac_summary">View the 9 common + 1 Track D audit checks (prompts/phase5_audit.md)</summary>
+          <summary data-i18n="ac_summary">View audit checks (9 or 10 per track)</summary>
           <ol class="audit-checklist-list">
             <li data-i18n="ac_1">Hidden exponential terms, vacuous bounds, or overly narrow theorem assumptions</li>
-            <li data-i18n="ac_2">Results depending on infinite-shot or noise-free assumptions that fail under finite shots or noise</li>
-            <li data-i18n="ac_3">Results holding only on smaller problem sizes than specified in 00_spec.md</li>
-            <li data-i18n="ac_4">Classical preprocessing illusions, missing matched controls, or missing quantum resources.json</li>
+            <li data-i18n="ac_2">For NISQ, noise-resilience, error-mitigation, or finite-shot claims, whether noise-free or infinite-shot results collapse under noise and finite shots (ideal-regime quantum studies are checked only for hardware overclaiming)</li>
+            <li data-i18n="ac_3">Results holding only on smaller problem sizes than specified in the research spec</li>
+            <li data-i18n="ac_4">Classical preprocessing illusions, missing matched controls, or missing quantum resource logs (qubits, depth, shots)</li>
             <li data-i18n="ac_5">Proxy metric gains without real total runtime or shot-count reduction</li>
-            <li data-i18n="ac_6">Ground-truth leaks (AR_HIDDEN_DIR), input memorization, or cross-call caching cheats</li>
-            <li data-i18n="ac_7">Unscored self-computed numbers instead of controller logs, or &gt;3x SE drop on Track A final_test.md</li>
-            <li data-i18n="ac_8">Novelty claims contradicting 01_recon.md (Known Results, SoTA Baselines, Methodological Pitfalls)</li>
-            <li data-i18n="ac_9">Pre-registered kill_if rejection criteria triggered without discarding or scoping the candidate</li>
-            <li data-i18n="ac_10">(Track D only) Loose trend/scale criteria in metrics.py, altered paper settings, or curve-fitting to paper numbers</li>
+            <li data-i18n="ac_6">Ground-truth leaks from the external hidden/ folder, input memorization, or cross-call caching cheats</li>
+            <li data-i18n="ac_7">Unscored self-computed numbers instead of controller logs, &gt;3x SE drop on the Track A final holdout, or claiming wins when paired 95% CIs include zero</li>
+            <li data-i18n="ac_8">Novelty claims contradicting the literature survey (existing results or SoTA baselines)</li>
+            <li data-i18n="ac_9">Pre-registered rejection criteria triggered (including Track A Act 2 pivot candidates) without discarding or scoping the candidate</li>
+            <li data-i18n="ac_10">(Track D only) Loose trend/scale scoring criteria, altered paper settings, or curve-fitting to paper numbers</li>
+            <li data-i18n="ac_11">(Track A only) Whether mechanism and operating-boundary claims from the claim tree are backed by ablations and final test numbers rather than post-hoc storytelling or preliminary diagnostic numbers</li>
           </ol>
         </details>
       </div>
@@ -539,7 +540,12 @@ python ~/autoresearch/run_research.py \
                 <tr>
                   <td data-i18n="gt_r3_when">Gate 2 / 3: Pilot scoring approval and lock</td>
                   <td class="mono">A, B, D</td>
-                  <td data-i18n="gt_r3_in">Review rival-model pre-lock audit; Enter or y = lock and continue (y required if BLOCK), text = ask or revise, q = stop</td>
+                  <td data-i18n="gt_r3_in">Review rival-model pre-lock audit; Enter or y = lock and continue (y required on fatal flags), text = ask or revise, q = stop</td>
+                </tr>
+                <tr>
+                  <td data-i18n="gt_r3b_when">Gate 3 (default): Track A mid-run research review</td>
+                  <td class="mono">A</td>
+                  <td data-i18n="gt_r3b_in">After Act 1 (5+ iteration budget, interactive by default): review rival Director's diagnosis and Act 2 plan (pivot or deepen); Enter or y = proceed, text = steer Act 2, done = final test now, q = stop (automatic mode skips wait)</td>
                 </tr>
                 <tr>
                   <td data-i18n="gt_r4_when">Conditional: Known theorem or refuter disagreement</td>

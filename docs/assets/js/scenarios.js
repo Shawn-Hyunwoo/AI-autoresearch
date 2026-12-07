@@ -74,8 +74,8 @@ budget:
           ko: "읽기 전용으로 저장소 규칙과 환경을 점검하고 세 벤더가 분산 감소 문헌을 따로 조사했습니다. API 인용 조회 33건 중 24건이 확인되었고 9건의 조회 실패도 그대로 표에 남겼습니다."
         },
         rule: {
-          en: "Unverified citations stay visibly marked in 01_recon.md rather than silently treated as confirmed.",
-          ko: "확인이 실패한 인용은 숨기지 않고 01_recon.md 인용 확인 표에 실패 상태로 표시합니다."
+          en: "Unverified citations stay visibly marked in 01_recon.md. Newer Track A runs also execute a small empirical diagnostic probe right after survey to measure baseline failure modes before ideation.",
+          ko: "확인이 실패한 인용은 01_recon.md 표에 그대로 표시합니다. 개편된 트랙 A는 조사 직후 소규모 사전 현상 진단으로 기준선 실패 원인을 먼저 실측합니다."
         },
         code: `# repo_scan (claude/sonnet/medium)
 **Evaluation contract** (all in research_runs/2026-12-01_mc_variance/00_spec.md)
@@ -92,8 +92,8 @@ budget:
           ko: "제안 모델과 비평 모델이 1:1 토론을 벌여 기준선 6종(BASE_1~BASE_6)과 후보 2종(D1_B 반사 궤도, D2_A 교차 적합 OMP)을 선별했고 4건은 탈락했습니다."
         },
         rule: {
-          en: "Each shortlisted candidate carries an explicit rejection rule (kill_if) before any main-loop code runs.",
-          ko: "선별된 모든 후보는 본 실험에 들어가기 전에 기각 조건(kill_if)을 먼저 명시합니다."
+          en: "Each shortlisted candidate carries an explicit rejection rule before any main-loop code runs. Newer Track A runs also define a claim tree (utility, mechanism, operating boundary) during selection.",
+          ko: "선별된 후보는 본 실험 전에 사전 기각 조건을 먼저 명시합니다. 개편된 트랙 A는 선별 시 주장 구조(효용, 메커니즘, 작동 경계)도 함께 확정합니다."
         },
         code: `{
   "sota_baselines": [
@@ -154,8 +154,8 @@ budget:
           ko: "실험 모델이 7개 구간에서 4회(시드 3개)를 진행하며 3회차에 BASE_6_RQMC, 4회차에 Sobol' 표본 점 대조군(D1_B_sobol 대 BASE_3_sobol)을 추가했습니다. 4회 모두 guard를 통과했습니다."
         },
         rule: {
-          en: "The controller executes and scores every seed outside the agent prompt, accumulating kept cases in comparison_all.md.",
-          ko: "제어기가 모든 시드를 직접 실행하고 채점해 채택 결과를 comparison_all.md에 누적합니다."
+          en: "The controller executes and scores every seed outside the agent prompt, accumulating kept cases in comparison_all.md. Newer Track A runs (5+ iterations) split this loop into two acts with a rival Research Director mid-run review and pivot checkpoint.",
+          ko: "제어기가 모든 시드를 직접 실행하고 채점해 comparison_all.md에 누적합니다. 개편된 트랙 A(최대 반복 5회 이상)는 1막 뒤 타사 연구 디렉터의 중간 리뷰와 피벗 또는 심화 확인을 거쳐 2막을 진행합니다."
         },
         code: `iter	commit	status	guard_pass	primary_metric	spread
 A1:BASE_1	4c146f4f3	keep	True	0.97949587	0.01340317
@@ -172,8 +172,8 @@ A4:D1_B_sobol	3138ea94f	keep	True	0.07925993	0.00221303`
           ko: "AI 호출 없이 숨겨 둔 최종 입력을 바꿔 끼워 78개 케이스를 새 시드(1000..1002)로 다시 쟀습니다. BASE_6_RQMC가 6개 구간, BASE_3_sobol이 진동 구간 1위였고 새 제안 2종은 기준선에 졌습니다."
         },
         rule: {
-          en: "Headline numbers in 06_report.md come only from final_test.md, never from validation-set runs.",
-          ko: "보고서 결론 수치는 검증 점수가 아니라 final_test.md 값만 사용합니다."
+          en: "Headline numbers in 06_report.md come only from final_test.md, never from validation-set runs. Newer Track A runs also append paired 95% Student-t CIs against the best baseline per regime.",
+          ko: "보고서 결론 수치는 검증 점수가 아니라 final_test.md 값만 사용합니다. 개편된 트랙 A는 구간별 최고 기준선 대비 짝지은 95% Student-t 신뢰구간 표도 자동 계산합니다."
         },
         code: `| Case | Val Mean | Final Mean | Final SE | Guard | Attempt |
 | BASE_1 | 0.9795 | 0.9768 | 0.0253 | True | A1 |
@@ -206,7 +206,7 @@ A4:D1_B_sobol	3138ea94f	keep	True	0.07925993	0.00221303`
         file: "state.json",
         title: { en: "Gate 3: Sanitize and create branch", ko: "확인 3: 정리 및 로컬 브랜치 생성" },
         summary: {
-          en: "After approving the report, the controller scrubbed local paths, squashed the run into one commit on autoresearch/2026-12-01_mc_variance, and skipped auto-push because push_remote was left blank (20 calls, 95.3 min).",
+          en: "After approving the report, the controller scrubbed local paths, squashed the run into one commit on autoresearch/2026-12-01_mc_variance, and skipped auto-push because no push remote was configured (20 calls, 95.3 min).",
           ko: "보고서 승인 후 로컬 경로를 지우고 단일 커밋 브랜치를 생성했습니다. push 원격을 지정하지 않아 자동 push는 건너뛰고 수동 확인 후 게시했습니다(20회 호출, 95.3분)."
         },
         rule: {
@@ -248,8 +248,8 @@ A4:D1_B_sobol	3138ea94f	keep	True	0.07925993	0.00221303`
         file: "00_spec.md",
         title: { en: "Draft quantum evaluation spec", ko: "양자 분류 실험 계획서 작성" },
         summary: {
-          en: "Sets accuracy as the primary metric, requires finite predictions, matching IDs, and resources.json for every quantum candidate, with max_iterations: 4 and 3 seeds.",
-          ko: "분류 정확도를 주 지표로 정하고, 모든 양자 후보의 resources.json 기록과 평가 ID 일치, 최대 4회 반복과 시드 3개를 계약으로 적습니다."
+          en: "Sets accuracy as the primary metric, requires finite predictions, matching IDs, and quantum resource logs for every quantum candidate, with up to 4 iterations and 3 seeds.",
+          ko: "분류 정확도를 주 지표로 정하고, 모든 양자 후보의 자원량 기록과 평가 ID 일치, 최대 4회 반복과 시드 3개를 계약으로 적습니다."
         },
         rule: {
           en: "Quantum candidates must be benchmarked against classical surrogates under the same data and shot rules.",
@@ -368,8 +368,8 @@ budget:
           ko: "4회차에 걸쳐 후보와 대조군(2회차 D2_C_all, 3회차 D2_C_twin)을 검증했습니다. 6큐빗 검증에서 고전 D2_A가 0.990으로 D1_A(0.713)와 D1_A_twin(0.743)을 크게 앞섰습니다."
         },
         rule: {
-          en: "Noisy diagnostic cases (*_noisy) are scored and logged without blocking keep decisions.",
-          ko: "노이즈 진단 케이스(*_noisy)는 채점해 표에 남기되 채택 조건에서는 제외합니다."
+          en: "Noisy diagnostic cases are scored and logged without blocking keep decisions. Newer Track A versions apply finite-shot and noise checks conditionally when the research claim targets NISQ or error mitigation, rather than forcing them on ideal-regime studies.",
+          ko: "노이즈 진단 케이스는 채점해 표에 남기되 채택 조건에서는 제외합니다. 개편된 트랙 A는 NISQ나 오류 완화를 주장하는 연구에 조건부로 노이즈 검증을 적용합니다."
         },
         code: `// 6-qubit validation means from 04_main/final_test.md (Val Mean column):
 | D2_A@n6      | Val 0.990 | Attempt A1 |
@@ -405,8 +405,8 @@ budget:
           ko: "Gemini가 D1_A_local의 중복 측정 샷 낭비(33~73%)를, Codex가 상한선 오표기와 D2_C 짝 사전정보를 지적했습니다. 작성 모델이 3건 모두 인정해 주장을 철회했고 검토 모델이 1건을 교정했습니다."
         },
         rule: {
-          en: "Accepted fatal findings force the final report's conclusion to be rewritten accordingly.",
-          ko: "감사 치명 지적을 인정하면 최종 보고서 결론을 그에 맞춰 수정해야 합니다."
+          en: "Accepted fatal findings force the final report's conclusion to be rewritten accordingly. Newer Track A audits also verify that mechanism and operating-boundary claims from the claim tree are backed by ablations and final test numbers.",
+          ko: "감사 치명 지적을 인정하면 최종 보고서 결론을 그에 맞춰 수정해야 합니다. 개편된 트랙 A 감사에는 주장 구조에 적은 메커니즘과 작동 경계 해석이 소거 실험과 최종 시험 수치로 뒷받침되는지 점검하는 항목이 추가됩니다."
         },
         code: `"items": [
   { "who": "auditor_01 (agy/neon)", "verdict": "인정",
@@ -419,7 +419,7 @@ budget:
         file: "state.json",
         title: { en: "Gate 3: Review and create branch", ko: "확인 3: 확인 및 로컬 브랜치 생성" },
         summary: {
-          en: "Completion notice surfaced all 3 fatal findings and verdicts before the conclusion. After approval, the controller created the local branch (auto-push skipped because push_remote was blank; 20 calls, 61.8 min).",
+          en: "Completion notice surfaced all 3 fatal findings and verdicts before the conclusion. After approval, the controller created the local branch (auto-push skipped because no push remote was configured; 20 calls, 61.8 min).",
           ko: "완료 알림 맨 앞에 치명 지적 3건과 인정 결과를 띄웠고, 승인 후 로컬 브랜치를 생성했습니다(push 원격 미지정으로 자동 push 생략, 20회 호출, 61.8분)."
         },
         rule: {
@@ -622,7 +622,7 @@ B4	3b6ff5509	keep	True	1.4903	18.46`
         file: "state.json",
         title: { en: "Gate 3: Review and create branch", ko: "확인 3: 검토 및 로컬 브랜치 생성" },
         summary: {
-          en: "After approval, the controller created the local branch autoresearch/2026-12-01_spmv_speedup without touching main and skipped auto-push because push_remote was blank (17 calls, 31.2 min).",
+          en: "After approval, the controller created the local branch autoresearch/2026-12-01_spmv_speedup without touching main and skipped auto-push because no push remote was configured (17 calls, 31.2 min).",
           ko: "승인 후 원본 main을 건드리지 않고 로컬 브랜치만 생성했습니다(push 원격 미지정으로 자동 push 생략, 17회 호출, 31.2분)."
         },
         rule: {
@@ -664,7 +664,7 @@ B4	3b6ff5509	keep	True	1.4903	18.46`
         file: "00_spec.md",
         title: { en: "Draft theorem proof spec", ko: "정리 증명 계획서 작성" },
         summary: {
-          en: "Requires 0 numerical counterexamples across 4 probe categories, bound tightness as n doubles, max_debate_rounds: 2, prover claude/opus/high, refuter codex/sol/high, and run_limits: {codex: 4}.",
+          en: "Requires 0 numerical counterexamples across 4 probe categories, bound tightness as n doubles, up to 2 refutation rounds, prover claude/opus/high, refuter codex/sol/high, and a 4-call limit on Codex.",
           ko: "4범주 수치 반례 0건, 차원 배증 시 상한 정밀도 검사, 최대 2라운드, 증명 claude/opus/high, 반박 codex/sol/high, Codex 호출 상한 4회를 정합니다."
         },
         rule: {
@@ -721,8 +721,8 @@ stages:
         file: "01_recon.md",
         title: { en: "Gate 2: Known-theorem checkpoint", ko: "확인 2: 기존 정리 확인 및 변형 분기" },
         summary: {
-          en: "Because 01_recon.md ruled 'already proven', the controller paused at known_C for a human decision. Approving pivoted the run to the open finite-n [m, M] variant.",
-          ko: "01_recon.md가 '이미 증명됨'으로 판정해 제어기가 사람 확인(known_C)에서 멈췄습니다. 승인 후 열린 유한 차원 n [m, M] 변형으로 방향을 좁혀 진행했습니다."
+          en: "Because 01_recon.md ruled 'already proven', the controller paused at the known-theorem checkpoint for a human decision. Approving pivoted the run to the open finite-n [m, M] variant.",
+          ko: "01_recon.md가 '이미 증명됨'으로 판정해 제어기가 기존 정리 확인 단계에서 멈췄습니다. 승인 후 열린 유한 차원 n [m, M] 변형으로 방향을 좁혀 진행했습니다."
         },
         rule: {
           en: "Stopping here saves compute; continuing passes the open variant scope directly into Phase 2.",
@@ -770,8 +770,8 @@ stages:
         file: "04_main/round_2_verdict.json",
         title: { en: "2-round proof and 4-category counterexample hunt", ko: "2라운드 증명 및 4범주 반례 탐색" },
         summary: {
-          en: "Round 1 ran 833 probes (112/308/322/91) with 0 counterexamples but caught 2 logic flaws (m -> 0 divergence and replication scaling). Round 2 proved both properties and passed logic_sound=true across 266 probes (42/119/42/63).",
-          ko: "1차에서 833건(112/308/322/91) 반례 0건과 논리 허점 2건을 잡아냈습니다. 2차에서 두 성질을 보강해 266건(42/119/42/63) 반례 0건과 logic_sound=true를 통과했습니다."
+          en: "Round 1 ran 833 probes (112/308/322/91) with 0 counterexamples but caught 2 logic flaws (m -> 0 divergence and replication scaling). Round 2 proved both properties and passed formal proof validity across 266 probes (42/119/42/63).",
+          ko: "1차에서 833건(112/308/322/91) 반례 0건과 논리 허점 2건을 잡아냈습니다. 2차에서 두 성질을 보강해 266건(42/119/42/63) 반례 0건과 논리 건전성 검증을 통과했습니다."
         },
         rule: {
           en: "The controller executes the refuter's counterexample script itself and checks all 4 required probe categories.",
@@ -791,8 +791,8 @@ stages:
         file: "04_main/round_2_verdict.json",
         title: { en: "Gate 3: Secondary-check disagreement gate", ko: "확인 3: 보조 검사 이견 확인" },
         summary: {
-          en: "Because logic_sound and 0 counterexamples passed while tightness_ok was false (B_n/G rises smoothly toward B_v/G = 1.1686 under replication), the controller paused for human approval to advance to audit.",
-          ko: "논리 건전성과 반례 0건은 통과했지만 복제 배증 시 비율이 B_v/G=1.1686으로 수렴하며 미세 증가해 tightness_ok=false가 떴습니다. 사람 확인 후 감사로 넘겼습니다."
+          en: "Because proof validity and 0 counterexamples passed while the automated bound-tightness check failed (B_n/G rises smoothly toward B_v/G = 1.1686 under replication), the controller paused for human approval to advance to audit.",
+          ko: "논리 건전성과 반례 0건은 통과했지만 복제 배증 시 비율이 B_v/G=1.1686으로 수렴하며 미세 증가해 자동 상한 정밀도 검사가 미통과로 떴습니다. 사람 확인 후 감사로 넘겼습니다."
         },
         rule: {
           en: "When core proof checks pass but secondary flags fail, a human chooses whether to audit or discard.",
@@ -809,8 +809,8 @@ n = 64: B_n = 0.141749, B_n / G = 1.1640 (bounded by B_v / G = 1.1686)`
         file: "06_report.md",
         title: { en: "Audit (call-limit fallback) and report check", ko: "감사 (호출 상한 폴백) 및 보고서 대조" },
         summary: {
-          en: "Auditor 2 hit the spec call limit (run_limits: {codex: 4}) and fell back to Gemini (logged in state.json). Both audits found 0 fatal flaws and flagged tightness_ok as major; checker applied 5 fixes.",
-          ko: "감사 2가 계획서 호출 상한(codex: 4)에 걸려 Gemini로 대체 실행되었습니다(state.json 기록). 두 감사 모두 치명 0건과 tightness_ok 중대 지적을 냈고 검토기가 5곳을 교정했습니다."
+          en: "Auditor 2 hit the spec call limit (Codex 4 calls) and fell back to Gemini (logged in state.json). Both audits found 0 fatal flaws and flagged the bound-tightness check as major; checker applied 5 fixes.",
+          ko: "감사 2가 계획서 호출 상한(Codex 4회)에 걸려 Gemini로 대체 실행되었습니다(state.json 기록). 두 감사 모두 치명 0건과 상한 정밀도 중대 지적을 냈고 검토기가 5곳을 교정했습니다."
         },
         rule: {
           en: "Call limits and fallback transitions are persisted in state.json for post-run inspection.",
@@ -827,7 +827,7 @@ Checker: agy/neon. Cross-checked numbers and conclusions against raw files (5 fi
         file: "state.json",
         title: { en: "Gate 4: Review and create branch", ko: "확인 4: 검토 및 로컬 브랜치 생성" },
         summary: {
-          en: "After report review, the controller created the local branch autoresearch/2026-12-01_logdet_gap_bound and skipped auto-push because push_remote was blank (18 calls, 58.2 min compute).",
+          en: "After report review, the controller created the local branch autoresearch/2026-12-01_logdet_gap_bound and skipped auto-push because no push remote was configured (18 calls, 58.2 min compute).",
           ko: "보고서 확인 후 로컬 브랜치를 생성했고 push 원격을 지정하지 않아 자동 push는 건너뛰었습니다(18회 호출, 계산 58.2분)."
         },
         rule: {
@@ -868,8 +868,8 @@ Checker: agy/neon. Cross-checked numbers and conclusions against raw files (5 fi
         file: "00_spec.md",
         title: { en: "Draft reproduction spec", ko: "논문 재현 계획서 작성" },
         summary: {
-          en: "Points to the local paper PDF inside the project folder and configures 3 seeds, max_iterations: 3, and per-claim trend_ok / scale_ok evaluation.",
-          ko: "프로젝트 폴더 안의 로컬 논문 PDF를 지정하고 시드 3개, 최대 3회 반복, 주장별 경향(trend_ok)과 크기(scale_ok) 판정을 설정합니다."
+          en: "Points to the local paper PDF inside the project folder and configures 3 seeds, up to 3 iterations, and per-claim trend and scale evaluation.",
+          ko: "프로젝트 폴더 안의 로컬 논문 PDF를 지정하고 시드 3개, 최대 3회 반복, 주장별 경향과 크기 수준 판정을 설정합니다."
         },
         rule: {
           en: "Track D never scrapes papers from the web; the user places the local PDF in the project directory.",
@@ -984,7 +984,7 @@ C6..C8: 로그-로그 기울기, Hutch++ < NA-Hutch++, c에 따른 이득 증가
           ko: "D1에서 8개 주장을 d=5000(30회)으로 돌려 C1, C2, C6, C8을 재현했고, D2에서 C3, C4, C5, C7을 200회로 올린 뒤 D3에서 C5를 다시 검증했습니다."
         },
         rule: {
-          en: "Every seed must satisfy both trend_ok and scale_ok for a claim to count as reproduced.",
+          en: "Every seed must match both trend and order-of-magnitude scale for a claim to count as reproduced.",
           ko: "3개 시드 모두에서 경향과 크기 수준이 일치해야 재현됨으로 판정합니다."
         },
         code: `iter	commit	status	guard_pass	primary_metric	spread
@@ -1032,7 +1032,7 @@ Checker: agy/neon. Cross-checked numbers and conclusions against raw files (2 fi
         file: "state.json",
         title: { en: "Gate 4: Review and create branch", ko: "확인 4: 검토 및 로컬 브랜치 생성" },
         summary: {
-          en: "After approving the report and author questions, the controller created the local branch autoresearch/2026-12-01_hutchpp_repro and skipped auto-push because push_remote was blank (14 calls, 75.3 min compute).",
+          en: "After approving the report and author questions, the controller created the local branch autoresearch/2026-12-01_hutchpp_repro and skipped auto-push because no push remote was configured (14 calls, 75.3 min compute).",
           ko: "보고서와 저자 질문을 확인한 뒤 로컬 브랜치를 생성했고 push 원격을 지정하지 않아 자동 push는 생략했습니다(14회 호출, 계산 75.3분)."
         },
         rule: {

@@ -144,8 +144,8 @@ window.AR_DEMOS_RUNS = [
       ko: "미사용 최종 78/78 통과, BASE_6_RQMC가 7개 중 6개 구간 1위(0.00754 대 0.977), 새 제안 2종 모두 기준선에 패배"
     },
     verdict: {
-      en: "Across all 78 unseen final-holdout cases (normalized RMSE where 1.0 = plain MC, lower is better), scrambled Sobol' paired with a single-net least-squares control variate (BASE_6_RQMC) led 6 of 7 regimes (49x to 2,318x lower error than plain MC). As the report notes, that gap comes largely from exact polynomial/cosine cancellation on oscillatory_sum; on the other 6 families BASE_6_RQMC nearly matched BASE_2 while costing 9.4x to 19x more runtime on the main and large regimes (audit). On osc_phase, mirrored Sobol' pairs (BASE_3_sobol) led at 0.154. Both new proposals failed to beat simpler controls: D1_B_sobol lost to BASE_3_sobol, and D2_A triggered its pre-registered rejection rule (kill_if).",
-      ko: "미사용 최종 평가 78개 케이스(기본 MC 오차 = 1.0, 낮을수록 우수)에서 전체 표본에 최소제곱 제어변량을 결합한 Sobol'(BASE_6_RQMC)이 7개 중 6개 구간 1위를 차지했습니다(기본 MC 대비 49배~2,318배 낮은 오차). 보고서에서 밝혔듯 이 격차는 oscillatory_sum 계열의 기저 일치 효과 덕분이며, 나머지 6개 계열에서는 BASE_2와 거의 비슷하면서 주요 대형 구간에서 실행 시간이 9.4~19배 더 들었습니다(감사 확인). 진동 구간(osc_phase)에서는 대칭 쌍 Sobol'(BASE_3_sobol)이 0.154로 1위에 올랐습니다. 새 제안 2종은 단순 기준선을 넘지 못해 D1_B_sobol은 BASE_3_sobol에 밀렸고 D2_A는 미리 정한 기각 조건(kill_if)에 걸려 폐기되었습니다."
+      en: "Across all 78 unseen final-holdout cases (normalized RMSE where 1.0 = plain MC, lower is better), scrambled Sobol' paired with a single-net least-squares control variate (BASE_6_RQMC) led 6 of 7 regimes (49x to 2,318x lower error than plain MC). As the report notes, that gap comes largely from exact polynomial/cosine cancellation on oscillatory_sum; on the other 6 families BASE_6_RQMC nearly matched BASE_2 while costing 9.4x to 19x more runtime on the main and large regimes (audit). On osc_phase, mirrored Sobol' pairs (BASE_3_sobol) led at 0.154. Both new proposals failed to beat simpler controls: D1_B_sobol lost to BASE_3_sobol, and D2_A triggered its pre-registered rejection rule.",
+      ko: "미사용 최종 평가 78개 케이스(기본 MC 오차 = 1.0, 낮을수록 우수)에서 전체 표본에 최소제곱 제어변량을 결합한 Sobol'(BASE_6_RQMC)이 7개 중 6개 구간 1위를 차지했습니다(기본 MC 대비 49배~2,318배 낮은 오차). 보고서에서 밝혔듯 이 격차는 oscillatory_sum 계열의 기저 일치 효과 덕분이며, 나머지 6개 계열에서는 BASE_2와 거의 비슷하면서 주요 대형 구간에서 실행 시간이 9.4~19배 더 들었습니다(감사 확인). 진동 구간(osc_phase)에서는 대칭 쌍 Sobol'(BASE_3_sobol)이 0.154로 1위에 올랐습니다. 새 제안 2종은 단순 기준선을 넘지 못해 D1_B_sobol은 BASE_3_sobol에 밀렸고 D2_A는 미리 정한 기각 조건에 걸려 폐기되었습니다."
     },
     rolesLine: {
       en: "Writer & Reporter: Claude | Auditors: Gemini (agy), Codex | Checker: Gemini (agy) | Human checkpoints: 3",
@@ -183,7 +183,7 @@ window.AR_DEMOS_RUNS = [
       },
       {
         highlight: "warn",
-        cells: ["D2_A (proposal 2)", "0.0549", "0.00725", "0.0951", "0.351", { en: "Rejected by kill_if", ko: "기각 조건 충족" }]
+        cells: ["D2_A (proposal 2)", "0.0549", "0.00725", "0.0951", "0.351", { en: "Rejected by rule", ko: "기각 조건 충족" }]
       }
     ],
     audits: [
@@ -386,7 +386,7 @@ window.AR_DEMOS_RUNS = [
         who: "Checker: Gemini (agy)",
         badge: { en: "0 applied (1 logged)", ko: "미적용 1건 기록" },
         text: {
-          en: "All timing numbers matched raw logs. Flagged 1 attribution error (candidate kill_if cited from 00_spec.md instead of 02_selected.json); auto-patch did not apply because the quoted string did not match verbatim, so the note was appended verbatim under the Verification Log in 06_report.md (0 edits applied).",
+          en: "All timing numbers matched raw logs. Flagged 1 attribution error (candidate rejection rule cited from 00_spec.md instead of 02_selected.json); auto-patch did not apply because the quoted string did not match verbatim, so the note was appended verbatim under the Verification Log in 06_report.md (0 edits applied).",
           ko: "모든 측정 수치는 원본 로그와 일치했습니다. 후보 기각 조건 출처 오기(00_spec.md -> 02_selected.json) 1건을 지적했으나 원문 문자열이 달라 자동 치환은 0건 적용되었고 해당 지적은 06_report.md 하단 검토 기록에 원문 그대로 붙었습니다."
         }
       }
@@ -552,7 +552,7 @@ window.AR_DEMOS_RUNS = [
         who: "Auditor 1: Gemini (agy)",
         badge: { en: "0 fatal", ko: "치명 0건" },
         text: {
-          en: "Confirmed zero AR_HIDDEN_DIR leaks or caching across all 3 seeds, verified eigenbasis acceleration matches black-box matvec distributions, and noted that C2, C6, C8 stayed scored on 30-trial D1 plus a minor rounding slip (2.91 -> 2.90) in author questions.",
+          en: "Confirmed zero leaks from the external hidden/ ground-truth folder or caching across all 3 seeds, verified eigenbasis acceleration matches black-box matvec distributions, and noted that C2, C6, C8 stayed scored on 30-trial D1 plus a minor rounding slip (2.91 -> 2.90) in author questions.",
           ko: "3개 시드 전체에서 정답 참조나 캐시 재사용이 없음을 확인하고 고유기저 가속의 대수적 동등성을 검증했습니다. C2, C6, C8이 30회 결과로 채점된 점과 저자 질문의 반올림 오기(2.91 -> 2.90)도 함께 짚었습니다."
         }
       },
