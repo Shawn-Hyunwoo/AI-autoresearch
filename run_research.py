@@ -240,9 +240,21 @@ class Stop(Exception):
         self.by_user = by_user
 
 
-def say(msg):
+def clip(s, n):
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
+def lead(text, n=2, w=160):
+    # 글의 첫 절에서 제목 줄을 뺀 앞 n줄. 줄마다 w자로 자른다 (Slack 알림용)
+    para = re.split(r"\n\s*\n", (text or "").strip(), maxsplit=1)[0].splitlines()
+    return "\n".join(clip(x, w) for x in [x for x in para if not re.fullmatch(r"\s*(\*\*[^*]+\*\*|#+\s.*)\s*", x)][:n])
+
+
+def say(msg, slack=None):
+    # 화면에는 전체(msg)를, Slack에는 짧은 판(slack)을 보낸다. 자세한 내용은 tmux 화면과 파일에서 본다
     print(msg, flush=True)
-    notify.send(msg)
+    notify.send(slack or msg)
 
 
 def ask(prompt, allowed=None):
@@ -1262,7 +1274,8 @@ def phase_known_c():
     if not (lead.startswith(("이미 증명됨", "반증됨", "already proven", "disproven"))):
         return
     say(f"[{RUN_ID}] Track C: Literature survey indicates the target theorem may already be known.\n\n{body[:800]}\n\n"
-        f"Full report: {OUT / '01_recon.md'}\nContinuing will propose stronger or more general variants instead.")
+        f"Full report: {OUT / '01_recon.md'}\nContinuing will propose stronger or more general variants instead.",
+        f"[{RUN_ID}] Track C: the target theorem may already be known. Answer in tmux.\n{clip(body, 300)}")
     if ask("Enter: continue with stronger variant | q: stop > ", ("", "y", "q")).lower() == "q":
         raise Stop("Stopped by user because the target theorem is already known", by_user=True)
 
@@ -1359,6 +1372,10 @@ def pilot_runs():
         + (f" {_fmt_secondary(row_secs[k])} |" if has_sec else "")
         + f" {g4(v.get('wall_time_sec'))} |\n" for k, v in rows.items())
     (pilot / "pilot_table.md").write_text(table)
+    (pilot / "pilot_brief.md").write_text(   # Slack 알림용 표: 무엇인지, guard, 주 지표만
+        "| Case | Description | Guard | Metric |\n|---|---|---|---|\n" + "".join(
+            f"| {k} | {str(what.get(k, ''))[:40] or '-'} | {'PASS' if v.get('guard_pass') else 'FAIL'} | {g4(v.get('primary_metric'))} |\n"
+            for k, v in rows.items()))
     return rows, table
 
 
@@ -1467,7 +1484,6 @@ def audit_scoring():
     lines = [f"Pre-lock scoring audit (by {who}): {res.get('verdict', 'unknown').upper()}"]
     if res.get("independence_warning"):
         lines.append(f"  WARNING: {res['independence_warning']}")
-    clip = lambda s, n: (str(s).strip()[:n - 3] + "...") if len(str(s).strip()) > n else str(s).strip()
     fatals, majors = res.get("fatal") or [], res.get("major") or []
     for x in fatals:
         lines.append(f"  - [FATAL] {clip(x, 240)}")
@@ -1528,9 +1544,16 @@ def phase_gate_pilot():
         exp_text = explain_scoring()
         aud_text, aud_res = audit_scoring()
         blocked = aud_res.get("verdict") == "block"
-        say(f"[{RUN_ID}] Pilot complete. Review and approve the scoring harness.\n\n"
-            f"{read(OUT / '03_pilot' / 'pilot_table.md')}\n"
-            f"Pilot check: {(CFG.get('falsification') or {}).get('pilot_check', '-')}\n\n{exp_text}\n\n{aud_text}")
+        tab = read(OUT / "03_pilot" / "pilot_table.md")
+        fatals, majors = aud_res.get("fatal") or [], aud_res.get("major") or []
+        say(f"[{RUN_ID}] Pilot complete. Review and approve the scoring harness.\n\n{tab}\n"
+            f"Pilot check: {(CFG.get('falsification') or {}).get('pilot_check', '-')}\n\n{exp_text}\n\n{aud_text}",
+            f"[{RUN_ID}] Pilot done. Approve the scoring harness in tmux.\n"
+            f"Guard: {tab.count('| PASS |')} pass, {tab.count('| FAIL |')} fail. "
+            f"Pre-lock audit: {str(aud_res.get('verdict', 'unknown')).upper()} ({len(fatals)} fatal, {len(majors)} major)\n"
+            + "".join(f"- [FATAL] {clip(x, 140)}\n" for x in fatals) + "".join(f"- {clip(x, 140)}\n" for x in majors[:3])
+            + (f"- (+{len(majors) - 3} more)\n" if len(majors) > 3 else "")
+            + f"\n{lead(read(OUT / '03_pilot' / 'scoring_explained.md'))}\n\n{read(OUT / '03_pilot' / 'pilot_brief.md')}")
         while True:                                  # 그 밖의 글은 안내 모델이 읽고 실수, 질문, 수정 지시를 가린다
             msg = ("Pre-lock audit flagged fatal issue(s). y: lock anyway | q: stop | other text: ask or revise evaluation > "
                    if blocked else "Enter or y: lock & start main loop | q: stop | other text: ask or revise evaluation > ")
@@ -1694,7 +1717,10 @@ def _run_mid_review_a(T):
     banner = "\n".join(summary_lines)
     notes = MAIN / "notes.md"
     if MID_REVIEW_GATE == "ask":
-        say(banner)
+        say(banner, "\n".join(summary_lines[:2] + [
+            f"Diagnosis: {clip(rev.get('diagnosis', '-'), 200)}", f"Act 2 focus: {clip(rev.get('act2_focus', '-'), 200)}",
+            f"Proposed: {len(rev.get('new_candidates') or [])} new candidates, {len(rev.get('crucial_experiments') or [])} experiments. "
+            "Answer in tmux."]) + (f"\n\n{tbl}" if tbl else ""))
         msg = ("Mid-run review verdict is READY. Enter or y: proceed to final test | q: stop | other text: override with Act 2 instructions > "
                if verdict == "ready" else
                "Enter or y: start Act 2 with proposed plan | done: finish now & run final test | q: stop | other text: custom Act 2 direction > ")
@@ -2226,7 +2252,8 @@ def phase_track_c():
     proof, ref = read(last / "proof.md"), read(last / "refute.md")
     say(f"[{RUN_ID}] Track C: logic and numerical probes passed, but some secondary checks failed.\n\n**Verdict**\n" + "\n".join(lines)
         + f"\n\n**Proof summary**\n{summary_of(proof) or proof[:800]}"
-        + f"\n\n**Refutation summary**\n{summary_of(ref) or ref[-800:]}\n\nFull files: {last}/proof.md, refute.md")
+        + f"\n\n**Refutation summary**\n{summary_of(ref) or ref[-800:]}\n\nFull files: {last}/proof.md, refute.md",
+        f"[{RUN_ID}] Track C: logic and numerical probes passed, but some secondary checks failed. Answer in tmux.\n" + "\n".join(lines))
     if ask("Enter: proceed to Phase 5 audit | q: discard and stop > ", ("", "y", "q")).lower() == "q":
         raise Stop("Track C result discarded by user", by_user=True)
 
@@ -2575,9 +2602,15 @@ def phase_final():
         + "".join(f"Warning: {w}\n" for w in fatal.get("independence_warnings") or []) \
         + ("\n" if fatal.get("independence_warnings") else "")
     warn += "".join(f"Note: {a}\n" for a in ADAPT) + ("\n" if ADAPT else "")
-    say(f"[{RUN_ID}] Completed\n{warn}Report: {OUT / '06_report.md'}\n\n{(rep[:heads[1]] if len(heads) > 1 else rep[:3000]).strip()}"
+    concl = (rep[:heads[1]] if len(heads) > 1 else rep[:3000]).strip()
+    say(f"[{RUN_ID}] Completed\n{warn}Report: {OUT / '06_report.md'}\n\n{concl}"
         + (f"\n\n**Questions for authors**\n{read(MAIN / 'questions_for_authors.md')[:1500].strip()}"
-           if (MAIN / "questions_for_authors.md").exists() else "") + f"\n\n{cost_summary()}")
+           if (MAIN / "questions_for_authors.md").exists() else "") + f"\n\n{cost_summary()}",
+        f"[{RUN_ID}] Completed. Review the report and answer the push prompt in tmux.\n"
+        + (f"Fatal audit findings: {len(items)}\n" + "".join(
+            f"- {clip(x['text'], 140)} -> reporter: {x.get('verdict') or 'no verdict'}\n" for x in items) if items else "")
+        + "".join(f"Warning: {clip(w, 200)}\n" for w in fatal.get("independence_warnings") or [])
+        + "".join(f"Note: {a}\n" for a in ADAPT) + f"\n{concl}\n\n{cost_summary().splitlines()[0]}\nReport: {OUT / '06_report.md'}")
     if ask(f"Reviewed the report? Create branch {BRANCH} in {SRC} and push? [y/N] > ", ("", "y", "n")).lower() != "y":
         raise Stop("Push deferred. Run with --resume later to confirm.", by_user=True)
     final = f"{BRANCH}-final"
@@ -2669,10 +2702,14 @@ try:
     STATE["status"] = "DONE"
 except Stop as e:
     STATE["status"], STATE["stop_reason"] = "STOPPED", str(e)
-    (print if e.by_user else say)(f"[{RUN_ID}] Stopped (phase {STATE['phase']}): {e}")
+    print(f"[{RUN_ID}] Stopped (phase {STATE['phase']}): {e}", flush=True)
+    if not e.by_user:
+        notify.send(f"[{RUN_ID}] Stopped (phase {STATE['phase']}): {clip((str(e).splitlines() or [''])[0], 300)}")
 except Exception:
     STATE["status"] = "FAILED"
-    say(f"[{RUN_ID}] Failed (phase {STATE['phase']}). Fix and rerun with --resume:\n```\n{traceback.format_exc()[-1500:]}\n```")
+    say(f"[{RUN_ID}] Failed (phase {STATE['phase']}). Fix and rerun with --resume:\n```\n{traceback.format_exc()[-1500:]}\n```",
+        f"[{RUN_ID}] Failed (phase {STATE['phase']}): {clip(traceback.format_exc().strip().splitlines()[-1], 300)}\n"
+        "Fix and rerun with --resume.")
     raise
 finally:
     save_state()
