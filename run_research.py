@@ -1507,7 +1507,10 @@ def harness_check():
         if r1.returncode == 0 and r2.returncode == 0 and not miss and not dirty and not leaks:
             return
         if attempt < BUDGET["max_crash_repairs"]:
-            repair(OUT / "03_pilot", f"cd {EVAL} && python prepare.py && python test_gate.py", log, attempt + 1, env=BUILD_ENV)
+            try:
+                repair(OUT / "03_pilot", f"cd {EVAL} && python prepare.py && python test_gate.py", log, attempt + 1, env=BUILD_ENV)
+            finally:
+                shutil.rmtree(SELFTEST, ignore_errors=True)
     raise RuntimeError("prepare.py or test_gate.py failed self-check after max crash repairs")
 
 
@@ -1554,11 +1557,13 @@ def pilot_runs():
 
 def phase_pilot():
     try:
+        track_tasks = prompt(f"phase3_build_{TRACKS[0].lower()}.md", eval_dir=EVAL, pilot_dir=OUT / "03_pilot",
+                             author_code=CFG.get("author_code") or "none")
         agent("builder", STAGES["phase3_pilot"]["builder"], prompt(
             "phase3_build.md", track=",".join(TRACKS), spec=SPEC_TEXT, recon=read(OUT / "01_recon.md"),
             diagnostic=read(OUT / "01_diagnostic.md", "없음 (사전 진단 생략 또는 해당 없음)"),
             selected=read(OUT / ("01_claims_selected.json" if "D" in TRACKS else "02_ideation/02_selected.json")),
-            eval_dir=EVAL, pilot_dir=OUT / "03_pilot", author_code=CFG.get("author_code") or "none"),
+            track_tasks=track_tasks, eval_dir=EVAL, pilot_dir=OUT / "03_pilot", author_code=CFG.get("author_code") or "none"),
             OUT / "03_pilot" / "builder.md", "full", env=BUILD_ENV)
     finally:
         shutil.rmtree(SELFTEST, ignore_errors=True)     # 자기 점검용 정답은 남기지 않는다
@@ -2676,8 +2681,23 @@ def check_report(ch, ctx, rep_meta=None):
 
 
 # ---- 마지막: 보고서 확인 → 커밋 하나로 합쳐 원본 저장소의 새 브랜치로 가져와 push
+def _exclude_from_commit(rel):
+    # 결과 브랜치 커밋에서 제외할 임시/캐시/시드별 원출력 판정 (로컬 실행 폴더의 파일은 유지).
+    # 잠긴 evaluation/ 파일과 양자 자원 요약(resources.json)은 커밋에 포함한다.
+    parts = rel.parts
+    if not parts or parts[0] == "evaluation":
+        return False
+    if parts == ("01_paper", "paper.txt"):
+        return True
+    if any(p in _CACHE_DIRS or p.startswith("_selftest") for p in parts[:-1]):
+        return True
+    if "result" in parts[:-1] and rel.name != "resources.json":
+        return True
+    return False
+
+
 def scrub():
-    # 산출물 텍스트(잠긴 파일 제외)의 절대경로와 호스트명을 자리표시자로 바꾼다 (긴 문자열부터).
+    # 커밋 대상 산출물 텍스트(잠긴 파일 제외)의 절대경로와 호스트명을 자리표시자로 바꾼다 (긴 문자열부터).
     # push_gate와 같은 기준으로, 확장자 목록 대신 크기 제한 이하의 정상 UTF-8 텍스트 파일 전체를 치환한다.
     m = {str(REPO): "<repo>", str(VENV): "<env>", str(RUN): "<run>", str(SRC): "<repo>", str(Path.home()): "~"}
     host = socket.gethostname()
@@ -2688,6 +2708,8 @@ def scrub():
     max_bytes = int(PROV["push"]["max_file_mb"] * 1e6)
     for p in OUT.rglob("*"):
         if p.is_symlink() or not p.is_file():
+            continue
+        if _exclude_from_commit(p.relative_to(OUT)):
             continue
         if str(p.relative_to(RUN)) in locked:
             continue
@@ -2796,7 +2818,13 @@ def phase_final():
     # 브랜치를 checkout하지 않고 임시 index로 만든다: checkout하면 산출물 폴더가 작업 트리에서 지워질 수 있다.
     genv = dict(ENV, GIT_INDEX_FILE=str(RUN / "final.index"))
     sh(["git", "read-tree", STATE["best_commit"]], env=genv)
-    sh(["git", "add", "-f", f"research_runs/{RUN_ID}"], env=genv)
+    stage_files = [str(p.relative_to(REPO)) for p in sorted(OUT.rglob("*"))
+                   if (p.is_file() or p.is_symlink()) and not _exclude_from_commit(p.relative_to(OUT))]
+    if stage_files:
+        r = subprocess.run(["git", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
+                           cwd=REPO, env=genv, input="\0".join(stage_files), text=True, capture_output=True)
+        if r.returncode:
+            raise RuntimeError(f"git add failed (rc={r.returncode}): {r.stderr[-2000:]}")
     sh(["git", "rm", "-q", "--cached", "--ignore-unmatch", f"research_runs/{RUN_ID}/01_paper/paper.txt"], env=genv)   # 이전 실행 재개 시에도 논문 추출 전문은 커밋에서 제외
     tree = sh(["git", "write-tree"], env=genv).stdout.strip()
     commit = git("commit-tree", tree, "-p", STATE["base_commit"], "-m", f"autoresearch: {RUN_ID}")

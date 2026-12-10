@@ -126,7 +126,7 @@ defaults.yaml이 없으면 같은 프로젝트의 직전 계획서를, 그것도
 
 - 코드를 고치는 단계의 에이전트는 권한 확인 없이 명령을 실행합니다. 그런 실행을 받아들일 수 있는 서버에서만 쓰세요.
 - 에이전트와 제어기가 같은 리눅스 사용자로 돌기 때문에, 에이전트가 `hidden/`을 일부러 찾아 읽는 것까지는 막지 못합니다. 그런 흔적은 Phase 5 감사에서 확인합니다.
-- 아직 시험 단계입니다. 실제 모델로는 작은 장난감 문제에서만 돌려 봤습니다. 감사·보고 단계의 최근 기능(보고서 수치 대조, 비용 요약)과 실행 간 교훈 파일은 모델 대신 가짜 응답을 넣은 모의 실행으로만 확인했습니다.
+- 아직 활발히 다듬고 있는 실험적 도구입니다. 여러 실전 연구 실행과 [데모 실행 저장소](https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos)로 검증하고 있으나, 프로젝트 환경이나 모델 동작에 따라 중간 확인과 수동 개입이 필요할 수 있습니다.
 
 ### 라이선스
 
@@ -252,7 +252,7 @@ Without defaults.yaml, `/research-spec` uses the latest previous spec of the sam
 
 - Agents in code-editing stages run commands without asking for permission. Use this only on a machine where that is acceptable.
 - Agents and the controller run as the same Linux user, so an agent that deliberately searches for `hidden/` can still read it. The Phase 5 audit looks for signs of that.
-- This is still experimental. It has been run with real models only on small toy problems. Recent features of the audit and report stage (number check, cost summary) and the cross-run lessons file have been checked only in mock runs with fake model responses.
+- This tool is still experimental and actively evolving. While it has been exercised on real research runs (see the [Demo Runs Repository](https://github.com/Shawn-Hyunwoo/AI-autoresearch-demos)), checkpoints and occasional manual intervention may still be needed depending on the project environment and model behavior.
 
 ### License
 
