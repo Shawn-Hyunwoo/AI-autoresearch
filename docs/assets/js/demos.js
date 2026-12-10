@@ -133,13 +133,22 @@
     panel.setAttribute("aria-labelledby", "run-tab-" + r.id);
 
     const cols = pick(r.tableCols);
-    const thead = "<thead><tr>" + cols.map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") + "</tr></thead>";
+    const numCols = cols.map(function (_, ci) {
+      if (ci === 0) return false;
+      const vals = r.tableRows.map(function (row) { return String(pick(row.cells[ci]) || "").trim(); });
+      return vals.length > 0 && vals.every(function (v) {
+        return v === "-" || /^[-+~<>]?\$?\d[\d.,]*(?:%|x|ms|s|m|\s*ms)?$/i.test(v);
+      });
+    });
+    const thead = "<thead><tr>" + cols.map(function (c, ci) {
+      return '<th' + (numCols[ci] ? ' class="num-col"' : "") + ">" + esc(c) + "</th>";
+    }).join("") + "</tr></thead>";
     const tbody = "<tbody>" + r.tableRows.map(function (row) {
       let trCls = "";
       if (row.highlight === "pass" || row.highlight === true) trCls = ' class="row-highlight"';
       else if (row.highlight === "warn") trCls = ' class="row-warn"';
-      return "<tr" + trCls + ">" + row.cells.map(function (cell) {
-        return "<td>" + esc(pick(cell)) + "</td>";
+      return "<tr" + trCls + ">" + row.cells.map(function (cell, ci) {
+        return "<td" + (numCols[ci] ? ' class="num-col"' : "") + ">" + esc(pick(cell)) + "</td>";
       }).join("") + "</tr>";
     }).join("") + "</tbody>";
 

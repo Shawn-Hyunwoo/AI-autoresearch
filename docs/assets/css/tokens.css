@@ -13,8 +13,8 @@
   --footer-bg: #ECECE7;
   --rule: rgba(21, 26, 24, 0.10);
   --rule-strong: rgba(21, 26, 24, 0.20);
-  --shadow-sm: 0 1px 2px rgba(21, 26, 24, 0.06);
-  --shadow-stage: 0 12px 32px -20px rgba(21, 26, 24, 0.40);
+  --shadow-sm: 0 1px 2px rgba(21, 26, 24, 0.05);
+  --shadow-stage: 0 8px 24px rgba(21, 26, 24, 0.08);
 
   /* Text roles */
   --ink: #151A18;
@@ -43,8 +43,8 @@
   --stage-border: rgba(233, 238, 235, 0.10);
   --stage-border-hi: rgba(233, 238, 235, 0.20);
   --stage-ink: #E9EEEB;
-  --stage-muted: #A3AFA9;
-  --stage-faint: #7B8882;
+  --stage-muted: #AAB6B0;
+  --stage-faint: #8E9B95;
   --stage-pass: #5CC596;
 
   /* Semantic */
@@ -79,8 +79,9 @@
   --fs-14: 14px;
   --fs-16: 16px;
   --fs-18: 18px;
-  --fs-h2: clamp(24px, 2.6vw, 30px);
-  --fs-h1: clamp(32px, 4vw, 46px);
+  --fs-stat: clamp(28px, 2.4vw, 32px);
+  --fs-h2: clamp(24px, 2.6vw, 32px);
+  --fs-h1: clamp(36px, 4.4vw, 54px);
 
   /* Radii: chips 4, controls and inner boxes 8, panels 12 */
   --r-sm: 4px;
@@ -90,7 +91,7 @@
   --r-full: 999px;
 
   /* Motion */
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --t-fast: 120ms;
   --t-med: 240ms;
 

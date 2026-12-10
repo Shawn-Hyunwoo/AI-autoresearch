@@ -6,8 +6,8 @@
   // Colours for drawing on the dark figure panel. Brightness shows progress;
   // green is used only where something was verified.
   const INK = "#E9EEEB";
-  const MUTED = "#A3AFA9";
-  const FAINT = "#7B8882";
+  const MUTED = "#AAB6B0";
+  const FAINT = "#8E9B95";
   const LINE = "rgba(233, 238, 235, 0.16)";
   const LINE_HI = "rgba(233, 238, 235, 0.40)";
   const FILL = "#171F1C";
@@ -110,16 +110,33 @@
       { key: "hub_step_score", links: [["ctrl", "lock"]] },
       { key: "hub_step_gate",  links: [["ctrl", "human"]] }
     ];
-    const STEP_MS = 2800;
+    const STEP_MS = 3000;
+    const NODE_TO_STEP = { llm1: 0, llm2: 1, llm3: 1, lock: 2, human: 3, ctrl: 2 };
 
     let lang = "en";
     let step = 0;
     let timer = null;
     let visible = true;
+    let hovering = false;
 
     const nodes = {};
     stage.querySelectorAll("[data-hub]").forEach(function (el) {
-      nodes[el.getAttribute("data-hub")] = el;
+      const id = el.getAttribute("data-hub");
+      nodes[id] = el;
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "button");
+      function focusNode() {
+        const next = NODE_TO_STEP[id];
+        if (typeof next === "number") {
+          step = next;
+          render(true);
+          schedule();
+        }
+      }
+      el.addEventListener("mouseenter", function () { hovering = true; clearTimeout(timer); focusNode(); });
+      el.addEventListener("mouseleave", function () { hovering = false; schedule(); });
+      el.addEventListener("click", focusNode);
+      el.addEventListener("focus", focusNode);
     });
 
     // Spokes and travelling dots are created from the node positions in the markup
@@ -142,7 +159,7 @@
       dots[id] = dot;
     });
 
-    function render() {
+    function render(animate) {
       const cur = STEPS[step];
       const on = {};
       cur.links.forEach(function (pair) { on[pair[0]] = true; on[pair[1]] = true; });
@@ -155,12 +172,12 @@
       if (captionEl) captionEl.textContent = dict[cur.key] || "";
       if (dict.hub_aria) stage.parentNode.setAttribute("aria-label", dict.hub_aria);
 
-      if (REDUCED_MOTION) return;
+      if (!animate || REDUCED_MOTION) return;
       cur.links.forEach(function (pair) {
         const dot = dots[pair[0] === "ctrl" ? pair[1] : pair[0]];
         dot.style.left = nodes[pair[0]].style.left;
         dot.style.top = nodes[pair[0]].style.top;
-        void dot.offsetWidth;   // restart the transition from the source node
+        void dot.offsetWidth;
         dot.classList.add("is-moving");
         dot.style.left = nodes[pair[1]].style.left;
         dot.style.top = nodes[pair[1]].style.top;
@@ -169,10 +186,10 @@
 
     function schedule() {
       clearTimeout(timer);
-      if (REDUCED_MOTION || !visible) return;
+      if (REDUCED_MOTION || !visible || hovering) return;
       timer = setTimeout(function () {
         step = (step + 1) % STEPS.length;
-        render();
+        render(true);
         schedule();
       }, STEP_MS);
     }
@@ -182,13 +199,13 @@
       schedule();
     }, { threshold: 0.2 }).observe(stage);
 
-    render();
+    render(true);
     schedule();
 
     return {
       setLang: function (newLang) {
         lang = newLang;
-        render();
+        render(false);
       }
     };
   }

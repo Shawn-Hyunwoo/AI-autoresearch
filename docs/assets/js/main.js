@@ -119,7 +119,10 @@
     const tagEl = document.getElementById("scenario-tag");
     const qEl = document.getElementById("scenario-question");
     const linkEl = document.getElementById("scenario-run-link");
-    if (tagEl) tagEl.textContent = pickText(sc.tag);
+    if (tagEl) {
+      tagEl.textContent = pickText(sc.tag);
+      tagEl.hidden = currentTrack === "A";
+    }
     if (qEl) qEl.textContent = pickText(sc.question);
     if (linkEl && SCENARIO_DEMO_HASH[key]) {
       linkEl.setAttribute("href", "demos.html" + SCENARIO_DEMO_HASH[key]);
@@ -164,9 +167,8 @@
       const item = scrubberItems[i];
       item.btn.classList.toggle("is-active", item.idx === activeIdx);
       if (item.bar) {
-        if (item.idx < activeIdx) item.bar.style.width = "100%";
-        else if (item.idx === activeIdx) item.bar.style.width = Math.round(progress * 100) + "%";
-        else item.bar.style.width = "0%";
+        const scale = item.idx < activeIdx ? 1 : (item.idx === activeIdx ? Math.max(0, Math.min(1, progress)) : 0);
+        item.bar.style.transform = "scaleX(" + scale.toFixed(3) + ")";
       }
     }
   }
@@ -228,6 +230,9 @@
     if (codeEl) codeEl.textContent = step.code;
   }
 
+  const ICON_PAUSE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+  const ICON_PLAY = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+
   function updatePlayButtonUI() {
     if (!theater) return;
     const btn = document.getElementById("wf-play-toggle");
@@ -235,7 +240,7 @@
     const label = document.getElementById("wf-play-label");
     const playing = theater.isPlaying();
     if (btn) btn.setAttribute("aria-pressed", playing ? "true" : "false");
-    if (icon) icon.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
+    if (icon) icon.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
     if (label) label.textContent = playing ? t("ctrl_pause") : t("ctrl_play");
   }
 

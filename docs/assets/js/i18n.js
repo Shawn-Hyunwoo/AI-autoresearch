@@ -170,7 +170,7 @@ window.AR_I18N = {
     gt_r5_in: "y = create branch autoresearch/<run_id> (auto-pushes only to private GitHub remotes)",
 
     status_label: "Scope and safety limits",
-    status_body: "AI-autoresearch is experimental and has been end-to-end tested mainly on small benchmark problems. Code-editing stages execute shell commands without per-command confirmation, so run it only on a dedicated server where that is acceptable. Because agents and the controller share one Linux account, hidden/ access is audited post-hoc rather than OS-sandboxed.",
+    status_body: "AI-autoresearch is experimental and actively evolving. Code-editing stages execute shell commands without per-command confirmation, so run it only on a dedicated server where that is acceptable. Because agents and the controller share one Linux account, hidden/ access is audited post-hoc rather than OS-sandboxed.",
 
     footer_license: "MIT License",
     footer_demos: "Real runs",
@@ -346,7 +346,7 @@ window.AR_I18N = {
     gt_r5_in: "y = 원본에 autoresearch/<run_id> 브랜치 생성 (비공개 GitHub 원격일 때만 자동 push)",
 
     status_label: "현재 한계 및 안전 주의",
-    status_body: "아직 시험 단계이며 실모델 전체 실행은 주로 소규모 벤치마크에서 검증했습니다. 코드 수정 단계에서는 에이전트가 별도 확인 없이 셸 명령을 실행하므로 격리된 전용 서버에서만 사용해야 합니다. 에이전트와 제어기가 같은 리눅스 계정으로 돌며 OS 샌드박스 격리는 아니므로 hidden/ 접근 여부는 감사 단계에서 사후 확인합니다.",
+    status_body: "활발히 다듬고 있는 실험적 도구입니다. 코드 수정 단계에서는 에이전트가 별도 확인 없이 셸 명령을 실행하므로 격리된 전용 서버에서만 사용해야 합니다. 에이전트와 제어기가 같은 리눅스 계정으로 돌며 OS 샌드박스 격리는 아니므로 hidden/ 접근 여부는 감사 단계에서 사후 확인합니다.",
 
     footer_license: "MIT 라이선스",
     footer_demos: "실제 실행",
