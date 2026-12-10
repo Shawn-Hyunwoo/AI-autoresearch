@@ -6,5 +6,5 @@
 
 출력 끝에 1회차와 같은 형식의 ```json 블록을 하나 둔다. 다시 판정한 후보만 넣는다.
 ```json
-{"verdicts": [{"id": "D1_A", "verdict": "accept|revise|reject", "reason": "한두 줄", "request": "revise일 때만"}]}
+{"verdicts": [{"id": "<후보 id>", "verdict": "accept|revise|reject", "reason": "한두 줄", "request": "revise일 때만"}]}
 ```

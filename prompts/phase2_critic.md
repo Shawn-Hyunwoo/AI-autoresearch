@@ -30,5 +30,5 @@
 
 출력 끝에 아래 형식의 ```json 블록을 하나 둔다. 모든 후보를 빠짐없이 넣는다.
 ```json
-{"verdicts": [{"id": "D1_A", "verdict": "accept|revise|reject", "reason": "한두 줄", "request": "revise일 때만"}]}
+{"verdicts": [{"id": "<후보 id>", "verdict": "accept|revise|reject", "reason": "한두 줄", "request": "revise일 때만"}]}
 ```

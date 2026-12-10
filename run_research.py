@@ -421,17 +421,17 @@ def agent(key, default, body, out_file, mode, human=False, env=None, session=Non
                     session=session, meta=meta, timeout_s=timeout_s)
 
 
-SELECT_SCHEMA = ('```json\n{"sota_baselines": [{"id": "BASE_1", "name": "...", "kind": "classical|quantum", "source": "..."}],\n'
-                 ' "claim_tree": {"H1_utility": "...", "H2_mechanism": "...", "H3_boundary": "..."},\n'
-                 ' "selected_candidates": [{"id": "D1_A", "title": "...", "target_claim": "(트랙 A만)", "mechanism": "...", '
+SELECT_SCHEMA = ('```json\n{"sota_baselines": [{"id": "plain_mc", "name": "...", "kind": "classical|quantum", "source": "..."}],\n'
+                 ' "claim_tree": {"utility": "...", "mechanism": "...", "boundary": "..."},\n'
+                 ' "selected_candidates": [{"id": "group_sparse_fourier", "title": "...", "target_claim": "(트랙 A만)", "mechanism": "...", '
                  '"quantum_rationale": "(양자 후보만)", "pilot_setup": "...", "kill_if": "...", "rank_reason": "..."}],\n'
-                 ' "dropped_candidates": [{"id": "D2_A", "reason": "..."}]}\n```')
+                 ' "dropped_candidates": [{"id": "low_rank_proj", "reason": "..."}]}\n```')
 MID_REVIEW_SCHEMA = ('```json\n{"verdict": "pivot|deepen|ready", "message_level": "poc_only|promising_incomplete|strong", '
                      '"diagnosis": "...", "act2_focus": "...", '
-                     '"new_candidates": [{"id": "P2_A", "title": "...", "mechanism": "...", "fixes_failure": "...", "kill_if": "..."}], '
+                     '"new_candidates": [{"id": "short_method_slug", "title": "...", "mechanism": "...", "fixes_failure": "...", "kill_if": "..."}], '
                      '"crucial_experiments": ["..."]}\n```')
 VERDICT_SCHEMA = '출력 마지막 줄에 JSON 한 줄: {"logic_sound": true, "scope_realistic": true, "non_trivial": true, "fatal_flaws": []}'
-CRITIC_SCHEMA = ('```json\n{"verdicts": [{"id": "D1_A", "verdict": "accept|revise|reject", "reason": "...", '
+CRITIC_SCHEMA = ('```json\n{"verdicts": [{"id": "<후보 id>", "verdict": "accept|revise|reject", "reason": "...", '
                  '"request": "revise일 때만"}]}\n```')
 
 
@@ -476,21 +476,36 @@ def _is_na(val):
     return not s or s.startswith(("n/a", "na ", "na(", "none", "해당 없음", "해당없음"))
 
 
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
 def parse_selection(text):
     j = block_json(text)
     if not isinstance(j.get("selected_candidates"), list):
         raise ValueError("selected_candidates 배열이 없음")
+    seen = set()
+    for group in ("sota_baselines", "selected_candidates"):
+        for item in j.get(group) or []:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not _ID_RE.fullmatch(item["id"]):
+                raise ValueError(f"{group} 항목의 id가 올바르지 않음 (영문, 숫자, _, -, .만 허용): {item!r}")
+            if item["id"] in seen:
+                raise ValueError(f"중복된 id가 있음: {item['id']}")
+            seen.add(item["id"])
     if "A" in TRACKS and j["selected_candidates"]:
         ct = j.get("claim_tree")
         if not isinstance(ct, dict):
-            raise ValueError("트랙 A는 claim_tree 객체(H1_utility, H2_mechanism, H3_boundary)가 필요함")
-        if _is_na(ct.get("H1_utility")):
-            raise ValueError("claim_tree.H1_utility가 비어 있거나 N/A임")
-        if not isinstance(ct.get("H2_mechanism"), str) or not ct["H2_mechanism"].strip() \
-                or not isinstance(ct.get("H3_boundary"), str) or not ct["H3_boundary"].strip():
-            raise ValueError("claim_tree.H2_mechanism과 H3_boundary를 문자열로 채워야 함 (해당 없으면 'N/A (사유)')")
-        if _is_na(ct.get("H2_mechanism")) and _is_na(ct.get("H3_boundary")):
-            raise ValueError("claim_tree.H2_mechanism과 H3_boundary 중 최소 하나는 실질적인 검증 축이어야 함")
+            raise ValueError("트랙 A는 claim_tree 객체(utility, mechanism, boundary)가 필요함")
+        # 하위 호환: 기존 H1_utility/H2_mechanism/H3_boundary 키도 허용해 정규화한다
+        norm = {k: ct.get(k) if k in ct else ct.get(old)
+                for k, old in (("utility", "H1_utility"), ("mechanism", "H2_mechanism"), ("boundary", "H3_boundary"))}
+        if _is_na(norm["utility"]):
+            raise ValueError("claim_tree.utility가 비어 있거나 N/A임")
+        if not isinstance(norm["mechanism"], str) or not norm["mechanism"].strip() \
+                or not isinstance(norm["boundary"], str) or not norm["boundary"].strip():
+            raise ValueError("claim_tree.mechanism과 boundary를 문자열로 채워야 함 (해당 없으면 'N/A (사유)')")
+        if _is_na(norm["mechanism"]) and _is_na(norm["boundary"]):
+            raise ValueError("claim_tree.mechanism과 boundary 중 최소 하나는 실질적인 검증 축이어야 함")
+        j["claim_tree"] = norm
     return j
 
 
@@ -783,21 +798,43 @@ def _fmt_secondary(sec, limit=5):
     return ", ".join(parts).replace("|", "/")
 
 
+def _case_descriptions():
+    # 파일럿, 중간 리뷰, 누적 비교표, 최종 시험표가 공통으로 참조하는 경우별 한 줄 설명 맵
+    sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")
+    rev = json.loads(read(MAIN / "mid_review.json") or "{}")
+    return {"current_code": "Baseline code",
+            **{b["id"]: b.get("name", "") for b in sel.get("sota_baselines") or [] if isinstance(b, dict) and b.get("id")},
+            **{c["id"]: c.get("title", "") for c in sel.get("selected_candidates") or [] if isinstance(c, dict) and c.get("id")},
+            **{c["id"]: c.get("title", "") for c in rev.get("new_candidates") or [] if isinstance(c, dict) and c.get("id")},
+            **{c["id"]: c.get("claim", "") for c in claims() if isinstance(c, dict) and c.get("id")}}
+
+
+def _case_label(k, desc, limit=40):
+    base = k.split("@", 1)[0]
+    d = str(desc.get(k) or desc.get(base) or "").strip()
+    if not d:
+        pref = max((p for p in desc if p and base.startswith(f"{p}_")), key=len, default="")
+        if pref and desc.get(pref):
+            d = f"{desc[pref]} ({base[len(pref) + 1:]})"
+    return d[:limit].replace("|", "/") or "-"
+
+
 def case_table(cases):
     # 경우별 비교표 (마크다운). 누적표에는 그 값을 낸 시도 번호가 붙는다
+    desc = _case_descriptions()
     has_sec = any(v.get("secondary_metrics") for v in cases.values())
     sh = " Secondary |" if has_sec else ""
     sd = "---|" if has_sec else ""
     if any("trend_ok" in v for v in cases.values()):   # 트랙 D: 주장마다 논문 값과 재현 값, 경향과 크기 수준
-        return (f"| Claim | Paper Value | Repro Mean | SE |{sh} Seeds | Trend | Scale | Guard | Attempt |\n"
-                f"|---|---|---|---|{sd}---|---|---|---|---|\n"
-                + "".join(f"| {k} | {v.get('paper_value')} | {v['primary_metric']} | {v['spread']} |"
+        return (f"| Claim | Description | Paper Value | Repro Mean | SE |{sh} Seeds | Trend | Scale | Guard | Attempt |\n"
+                f"|---|---|---|---|---|{sd}---|---|---|---|---|\n"
+                + "".join(f"| {k} | {_case_label(k, desc)} | {v.get('paper_value')} | {v['primary_metric']} | {v['spread']} |"
                           + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
                           + f" {v['n_seeds']} | {v.get('trend_ok')} | {v.get('scale_ok')} | {v['guard_pass']} | {v.get('attempt', '')} |\n"
                           for k, v in sorted(cases.items())))
-    return (f"| Case | {CONTRACT.get('metric', 'metric')} Mean | SE |{sh} Seeds | Guard | Attempt |\n"
-            f"|---|---|---|{sd}---|---|---|\n"
-            + "".join(f"| {k} | {v['primary_metric']} | {v['spread']} |"
+    return (f"| Case | Description | {CONTRACT.get('metric', 'metric')} Mean | SE |{sh} Seeds | Guard | Attempt |\n"
+            f"|---|---|---|---|{sd}---|---|---|\n"
+            + "".join(f"| {k} | {_case_label(k, desc)} | {v['primary_metric']} | {v['spread']} |"
                       + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
                       + f" {v['n_seeds']} | {v['guard_pass']} | {v.get('attempt', '')} |\n" for k, v in sorted(cases.items())))
 
@@ -1497,23 +1534,20 @@ def pilot_runs():
                     enumerate(items)))
         rows = {name: run_case(pilot / name, script, done=pre.get(name) if pre.get(name, (1,))[0] == 0 else None)
                 for name, script in cases.items()}
-    sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")   # 표의 id마다 무엇인지 한 줄
-    what = {"current_code": "Baseline code", **{b.get("id"): b.get("name", "") for b in sel.get("sota_baselines") or []},
-            **{c.get("id"): c.get("title", "") for c in sel.get("selected_candidates") or []},
-            **{c.get("id"): c.get("claim", "") for c in claims()}}
+    what = _case_descriptions()
     g4 = lambda x: f"{x:.4g}" if isinstance(x, float) else x
     row_secs = {k: _extract_secondary(v) for k, v in rows.items()}
     has_sec = any(row_secs.values())
     sh, sd = (" Secondary |" if has_sec else ""), ("---|" if has_sec else "")
     table = "Pilot: minimal smoke check (not a performance ranking)\n\n" \
         f"| Case | Description | Status | Guard | Metric |{sh} Time(s) |\n|---|---|---|---|---|{sd}---|\n" + "".join(
-        f"| {k} | {str(what.get(k, ''))[:40] or '-'} | {v['status']} | {'PASS' if v.get('guard_pass') else 'FAIL'} | {g4(v.get('primary_metric'))} |"
+        f"| {k} | {_case_label(k, what)} | {v['status']} | {'PASS' if v.get('guard_pass') else 'FAIL'} | {g4(v.get('primary_metric'))} |"
         + (f" {_fmt_secondary(row_secs[k])} |" if has_sec else "")
         + f" {g4(v.get('wall_time_sec'))} |\n" for k, v in rows.items())
     (pilot / "pilot_table.md").write_text(table)
     (pilot / "pilot_brief.md").write_text(   # Slack 알림용 표: 무엇인지, guard, 주 지표만
         "| Case | Description | Guard | Metric |\n|---|---|---|---|\n" + "".join(
-            f"| {k} | {str(what.get(k, ''))[:40] or '-'} | {'PASS' if v.get('guard_pass') else 'FAIL'} | {g4(v.get('primary_metric'))} |\n"
+            f"| {k} | {_case_label(k, what)} | {'PASS' if v.get('guard_pass') else 'FAIL'} | {g4(v.get('primary_metric'))} |\n"
             for k, v in rows.items()))
     return rows, table
 
@@ -1780,17 +1814,14 @@ def _mid_review_table(cases, max_rows=12):
     # 중간 연구 리뷰 알림용 1막 결과 요약 표 (Slack 네이티브 table 블록으로 렌더링됨)
     if not cases:
         return ""
-    sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")
-    desc = {**{b.get("id"): b.get("name", "") for b in sel.get("sota_baselines") or []},
-            **{c.get("id"): c.get("title", "") for c in sel.get("selected_candidates") or []}}
+    desc = _case_descriptions()
     # main 구간(@ 없음)을 먼저 보여 주고, 나머지는 이름순으로 채워 최대 max_rows행까지 표시
     ordered = sorted(cases.items(), key=lambda kv: ("@" in kv[0], kv[0]))
     shown = ordered[:max_rows]
     g4 = lambda x: f"{x:.4g}" if isinstance(x, (int, float)) else str(x)
     lines = ["| Case | Description | Mean | SE | Guard |", "|---|---|---|---|---|"]
     for k, v in shown:
-        base_id = k.split("@", 1)[0]
-        d = str(desc.get(base_id, ""))[:36] or "-"
+        d = _case_label(k, desc, limit=36)
         guard = "PASS" if v.get("guard_pass") else "FAIL"
         lines.append(f"| {k} | {d} | {g4(v.get('primary_metric'))} | {g4(v.get('spread'))} | {guard} |")
     if len(ordered) > max_rows:
@@ -1847,7 +1878,7 @@ def _run_mid_review_a(T):
         summary_lines.append("\n**Proposed 2nd-gen candidates**")
         for c in rev["new_candidates"]:
             if isinstance(c, dict):
-                summary_lines.append(f"- {c.get('id', 'P2')}: {c.get('title', '')} (fixes: {c.get('fixes_failure', '')})")
+                summary_lines.append(f"- {c.get('id', 'candidate')}: {c.get('title', '')} (fixes: {c.get('fixes_failure', '')})")
     if rev.get("crucial_experiments"):
         summary_lines.append("\n**Crucial Act 2 experiments**")
         for e in rev["crucial_experiments"][:5]:
@@ -1960,7 +1991,7 @@ def phase_track_ab(track):
             "후보가 기각되더라도 여기서 연구가 끝나는 것이 아니라 중간 연구 리뷰를 거쳐 2막에서 피벗 또는 심화한다."
             if act == 1 else
             "2막(2세대 돌파와 메시지 완성): 중간 연구 리뷰에서 확정된 2막 목표(2세대 피벗 후보 검증, 소거 실험, 작동 경계 매핑)를 최우선 수행한다. "
-            "새로 만든 2세대 후보에도 반증 대조군과 공정 비교를 반드시 붙이고, H1(효용), H2(메커니즘), H3(작동 경계)를 모두 판정할 근거를 확보한 뒤 NEXT: done을 쓴다."
+            "새로 만든 2세대 후보에도 반증 대조군과 공정 비교를 반드시 붙이고, 효용, 메커니즘, 작동 경계를 모두 판정할 근거를 확보한 뒤 NEXT: done을 쓴다."
         )
         text = llm.call(cur, prompt(
             f"track_{track.lower()}.md", iter=it, max_iter=BUDGET["max_iterations"], spec=SPEC_TEXT,
@@ -2137,14 +2168,16 @@ def _t95(df):
     return _T95_TABLE[df] if df in _T95_TABLE else 1.959964 + 2.37227 / df + 2.8225 / (df * df)
 
 
-def _is_baseline_id(mid, base_ids):
+def _is_baseline_id(mid, base_ids, cand_ids=None):
     if mid.endswith("_noisy"):
+        return False
+    if cand_ids and (mid in cand_ids or any(mid.startswith(f"{c}_") for c in cand_ids)):
         return False
     return (mid in base_ids or any(mid.startswith(f"{b}_") for b in base_ids)
             or bool(re.match(r"^(?:base|baseline)(?:[_\-\d]|$)", mid, re.I)))
 
 
-def _paired_vs_baselines(per, fc, base_ids):
+def _paired_vs_baselines(per, fc, base_ids, cand_ids=None):
     # 같은 regime과 같은 시드에서 각 후보와 최고 기준선의 짝지은 차이(후보 - 기준선)와 95% Student-t 신뢰구간을 계산한다
     by_reg = {}
     for k in per:
@@ -2152,7 +2185,7 @@ def _paired_vs_baselines(per, fc, base_ids):
         by_reg.setdefault(reg, []).append(k)
     rows = []
     for reg, keys in sorted(by_reg.items()):
-        bases = [k for k in keys if _is_baseline_id(k.split("@", 1)[0], base_ids)]
+        bases = [k for k in keys if _is_baseline_id(k.split("@", 1)[0], base_ids, cand_ids)]
         cands = [k for k in keys if k not in bases]
         if not bases or not cands:
             continue
@@ -2266,17 +2299,21 @@ def phase_final_test_a():
     fc = summarize(per)
     (MAIN / "final_test.json").write_text(json.dumps(fc, ensure_ascii=False, indent=2))
     sel = json.loads(read(OUT / "02_ideation" / "02_selected.json", "{}"))
+    rev = json.loads(read(MAIN / "mid_review.json", "{}"))
     base_ids = {str(b.get("id")) for b in (sel.get("sota_baselines") or []) if b.get("id")}
-    pair_rows = _paired_vs_baselines(per, fc, base_ids)
+    cand_ids = {str(c.get("id")) for c in (sel.get("selected_candidates") or []) + (rev.get("new_candidates") or [])
+                if isinstance(c, dict) and c.get("id")}
+    pair_rows = _paired_vs_baselines(per, fc, base_ids, cand_ids)
     if pair_rows:
         (MAIN / "final_test_pairs.json").write_text(json.dumps(pair_rows, ensure_ascii=False, indent=2))
     m = CONTRACT.get("metric", "metric")
+    desc = _case_descriptions()
     has_sec = any(v.get("secondary_metrics") for v in fc.values())
     sh, sd = (" Final Secondary |" if has_sec else ""), ("---|" if has_sec else "")
     (MAIN / "final_test.md").write_text(
         f"Final holdout test (unseen inputs, seeds {seeds[0]}..{seeds[-1]})\n\n"
-        f"| Case | Val {m} Mean | Final {m} Mean | Final SE |{sh} Seeds | Guard | Attempt |\n|---|---|---|---|{sd}---|---|---|\n"
-        + "".join(f"| {k} | {cases[k]['primary_metric']} | {v['primary_metric']} | {v['spread']} |"
+        f"| Case | Description | Val {m} Mean | Final {m} Mean | Final SE |{sh} Seeds | Guard | Attempt |\n|---|---|---|---|---|{sd}---|---|---|\n"
+        + "".join(f"| {k} | {_case_label(k, desc)} | {cases[k]['primary_metric']} | {v['primary_metric']} | {v['spread']} |"
                   + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
                   + f" {v['n_seeds']} | {v['guard_pass']} | {cases[k]['attempt']} |\n" for k, v in sorted(fc.items()))
         + _paired_table(pair_rows))

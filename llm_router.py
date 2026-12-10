@@ -157,8 +157,9 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, met
     out_file.parent.mkdir(parents=True, exist_ok=True)
     safety = fill((PROMPTS / "_safety.md").read_text(), CTX)
     lang_rule = "\n\n" + _lang_rule(CTX.get("language"))
+    code_rules = "\n\n" + (PROMPTS / "_code_rules.md").read_text() if mode == "full" and (PROMPTS / "_code_rules.md").exists() else ""
     rules = "\n\n" + (PROMPTS / "_writing_rules.md").read_text() if human else ""
-    prompt = f"{safety}\n\n{body}{lang_rule}{rules}\n\n{safety}"
+    prompt = f"{safety}\n\n{body}{lang_rule}{code_rules}{rules}\n\n{safety}"
     orig = dict(slot)
     with _lock:
         slot = resolve(slot)
