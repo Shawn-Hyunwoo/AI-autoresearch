@@ -164,6 +164,18 @@ if MAIN_KINS & {kin(a) for a in STAGES["phase5_audit"]["auditors"]}:
     raise SystemExit(f"Phase 5 auditors must differ from main-loop {UNIT}s (main: {', '.join('/'.join(k) if SOLO else k for k in MAIN_KINS)})")
 SPLIT_LOCK = (CFG.get("constraints") or {}).get("split_lock") or []
 SPLIT_LOCK = [SPLIT_LOCK] if isinstance(SPLIT_LOCK, str) else SPLIT_LOCK
+_REPO_ROOT = REPO.resolve()
+for _s in SPLIT_LOCK:
+    if not isinstance(_s, str) or not _s.strip():
+        raise SystemExit(f"constraints.split_lock contains an empty or invalid entry: {_s!r}")
+    _p = Path(_s)
+    if _p.is_absolute():
+        raise SystemExit(f"constraints.split_lock entries must be relative to the clone (got: {_s!r})")
+    if ".git" in _p.parts:
+        raise SystemExit(f"constraints.split_lock cannot target .git internals: {_s!r}")
+    _target = (REPO / _p).resolve()
+    if not _target.is_relative_to(_REPO_ROOT) or _target == _REPO_ROOT:
+        raise SystemExit(f"constraints.split_lock entry escapes or equals the repo root: {_s!r}")
 SECOND_PASS = (CFG.get("constraints") or {}).get("timing_rule") == "second_pass"
 
 # ---- 상태
@@ -212,6 +224,20 @@ def visible_locks():
     return [str(Path(k).relative_to("repo")) for k in STATE["locks"] if k.startswith("repo/")]
 
 
+def _format_locked(paths=None, limit=30):
+    paths = visible_locks() if paths is None else paths
+    if not paths:
+        return "none yet"
+    if len(paths) <= limit:
+        return ", ".join(paths)
+    by_dir = {}
+    for p in paths:
+        by_dir.setdefault(str(Path(p).parent), []).append(p)
+    parts = [items[0] if len(items) == 1 else f"{'(repo root)' if d == '.' else d + '/'} ({len(items)} files)"
+             for d, items in sorted(by_dir.items())]
+    return ", ".join(parts)
+
+
 TIMEOUT = BUDGET.get("call_timeout_min")
 RUN_TIMEOUT = BUDGET.get("run_timeout_min")   # 실험 스크립트 1회의 시간 상한(분). 없으면 상한 없음
 # 시드 병렬(트랙 A/D): 시드 0을 혼자 돌리며 메모리를 재고, 여유가 되면 남은 시드를 동시에 돌린다.
@@ -227,7 +253,7 @@ def _prompts_dir():
 LANG = str(CFG.get("language") or "en").strip().lower()
 llm.setup(PROV, LIMITS, STATE, save_state, {
     "out_dir": OUT, "eval_dir": EVAL, "branch": BRANCH, "venv": VENV, "language": LANG,
-    "locked": ", ".join(visible_locks()) or "none yet"}, RUN / "llm_logs",
+    "locked": _format_locked()}, RUN / "llm_logs",
     TIMEOUT * 60 if TIMEOUT else None, prompts_dir=_prompts_dir())
 
 
@@ -520,6 +546,88 @@ def base_python(env):
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
+_CACHE_DIRS = {"__pycache__", ".pytest_cache"}
+
+
+def _clean_eval_caches():
+    if not EVAL.exists():
+        return
+    for d in sorted((p for p in EVAL.rglob("*") if p.is_dir() and p.name in _CACHE_DIRS),
+                    key=lambda p: len(p.parts), reverse=True):
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _eval_snapshot():
+    snap = {}
+    if not EVAL.exists():
+        return snap
+    for p in EVAL.rglob("*"):
+        if p.is_file() and not any(x in _CACHE_DIRS for x in p.relative_to(EVAL).parts):
+            st = p.stat()
+            snap[str(p.relative_to(EVAL))] = (st.st_mtime_ns, st.st_size)
+    return snap
+
+
+def _leak_pattern():
+    pats = [re.escape(str(Path.home())), r"ghp_[A-Za-z0-9]{20,}", r"github_pat_\w{20,}", r"sk-[A-Za-z0-9_-]{20,}",
+            r"xox[abprs]-[A-Za-z0-9-]{10,}", r"hooks\.slack\.com/services/", r"pypi-[A-Za-z0-9_-]{20,}", r"AKIA[0-9A-Z]{16}"]
+    host = socket.gethostname()
+    if len(host) >= 4:
+        pats.append(re.escape(host))
+    return re.compile("|".join(pats))
+
+
+def _scan_leaks(paths, base=REPO):
+    # 절대경로, 호스트명, 토큰 꼴 문자열, 용량 초과 파일을 찾는다. 찾은 줄의 내용은 보여 주지 않는다(토큰 노출 방지).
+    pat, max_mb, problems = _leak_pattern(), PROV["push"]["max_file_mb"], []
+    for p in paths:
+        if p.is_symlink() or not p.is_file():
+            continue
+        rel = str(p.relative_to(base)) if p.is_relative_to(base) else str(p)
+        if p.stat().st_size > max_mb * 1e6:
+            problems.append(f"{rel}: exceeds {max_mb} MB limit")
+            continue
+        try:
+            lines = p.read_text(encoding="utf-8").splitlines()
+        except UnicodeDecodeError:
+            continue
+        problems += [f"{rel}:{i}" for i, ln in enumerate(lines, 1) if pat.search(ln)]
+    return problems
+
+
+def _resolve_split_lock():
+    # split_lock 항목을 일반 파일 목록으로 펼친다. 폴더는 내부 파일 전체로 펼치되 chmod 전에 모두 검증한다.
+    repo_root = REPO.resolve()
+    files, seen = [], set()
+    for s in SPLIT_LOCK:
+        target = REPO / s
+        if not target.exists():
+            raise RuntimeError(f"constraints.split_lock path not found in clone: {s}")
+        if not target.resolve().is_relative_to(repo_root):
+            raise RuntimeError(f"constraints.split_lock path resolves outside clone: {s}")
+        if target.is_dir():
+            found = []
+            for p in sorted(target.rglob("*")):
+                if any(x in _CACHE_DIRS or x == ".git" for x in p.relative_to(REPO).parts):
+                    continue
+                if p.is_file():
+                    if not p.resolve().is_relative_to(repo_root):
+                        raise RuntimeError(f"constraints.split_lock file resolves outside clone: {p.relative_to(REPO)}")
+                    found.append(p)
+            if not found:
+                raise RuntimeError(f"constraints.split_lock directory contains no files to lock: {s}")
+            cands = found
+        elif target.is_file():
+            cands = [target]
+        else:
+            raise RuntimeError(f"constraints.split_lock path is neither a regular file nor a directory: {s}")
+        for p in cands:
+            if p not in seen:
+                seen.add(p)
+                files.append(p)
+    return files
+
+
 def verify_locks():
     for rel, h in STATE["locks"].items():
         p = RUN / rel
@@ -528,13 +636,28 @@ def verify_locks():
 
 
 def lock_eval():
-    files = [p for p in EVAL.rglob("*") if p.is_file()] + [REPO / s for s in SPLIT_LOCK] \
-        + [p for p in HIDDEN.rglob("*") if p.is_file()]
+    _clean_eval_caches()
+    run_root = RUN.resolve()
+    eval_files = sorted(p for p in EVAL.rglob("*") if p.is_file())
+    split_files = _resolve_split_lock()
+    hidden_files = sorted(p for p in HIDDEN.rglob("*") if p.is_file())
+    leaks = _scan_leaks(eval_files)
+    if leaks:
+        raise RuntimeError(
+            "Refusing to lock evaluation/ files that fail pre-push scan (local paths, hostname, tokens, or oversized files):\n"
+            + "\n".join(leaks[:30]))
+    files, seen = [], set()
+    for p in eval_files + split_files + hidden_files:
+        if not p.is_file() or not p.resolve().is_relative_to(run_root):
+            raise RuntimeError(f"Invalid lock target (must be a regular file inside run workspace): {p}")
+        if p not in seen:
+            seen.add(p)
+            files.append(p)
     for p in files:
         p.chmod(0o444)
         STATE["locks"][str(p.relative_to(RUN))] = sha256(p)
     (OUT / "lock.json").write_text(json.dumps({k: STATE["locks"][f"repo/{k}"] for k in visible_locks()}, indent=2))
-    llm.CTX["locked"] = ", ".join(visible_locks())
+    llm.CTX["locked"] = _format_locked()
     save_state()
 
 
@@ -927,6 +1050,7 @@ def phase_workspace():
     v = sh([PY, "-m", "pip", "list", "--format=freeze"], check=False).stdout
     (OUT / "env.txt").write_text("".join(f"Notice: {a}\n" for a in ADAPT)
                                  + f"{sh([PY, '--version']).stdout}base_commit {STATE['base_commit']}\n\n{v}")
+    _resolve_split_lock()   # Phase 1 전에 split_lock 대상 존재 및 폴더 내부 파일 유무를 먼저 검증한다
 
 
 # ---- Phase 1: 저장소 내부 자산 + 선행연구(SoTA 기준선, 알려진 결과, 이미 알려진 접근).
@@ -1316,19 +1440,34 @@ def harness_check():
     for attempt in range(BUDGET["max_crash_repairs"] + 1):
         shutil.rmtree(HIDDEN, ignore_errors=True)       # 정답은 매번 prepare.py로 새로 만든다
         HIDDEN.mkdir(parents=True)
+        _clean_eval_caches()
         r1 = sh([PY, str(EVAL / "prepare.py")], cwd=EVAL, check=False, env=SCORE_ENV, timeout=to)
+        before = _eval_snapshot() if r1.returncode == 0 else {}
         r2 = sh([PY, str(EVAL / "test_gate.py")], cwd=EVAL, check=False, env=SCORE_ENV, timeout=to) if r1.returncode == 0 else r1
+        _clean_eval_caches()
         log = f"[prepare.py rc={r1.returncode}]\n{r1.stdout}{r1.stderr}\n[test_gate.py rc={r2.returncode}]\n{r2.stdout}{r2.stderr}"
-        miss = []
-        if "A" in TRACKS and r2.returncode == 0:        # 트랙 A는 regime마다 최종 시험 입력과 정답도 있어야 한다
-            regs = sorted(p.name for p in (EVAL / "inputs").glob("*") if p.is_dir()) or ["main"]
-            miss = [name for r in regs for name, d in ((f"{EVAL}/inputs/{r}", EVAL / "inputs" / r),
-                                                       (f"$AR_HIDDEN_DIR/final/inputs/{r}", HIDDEN / "final" / "inputs" / r),
-                                                       (f"$AR_HIDDEN_DIR/final/{r}", HIDDEN / "final" / r)) if not d.is_dir()]
-            if miss:
-                log += "\n[Controller check] Missing Track A input or final-test directories: " + ", ".join(miss)
+        miss, dirty, leaks = [], [], []
+        if r1.returncode == 0 and r2.returncode == 0:
+            after = _eval_snapshot()
+            dirty = sorted(k for k, v in after.items() if before.get(k) != v)
+            if dirty:
+                log += ("\n[Controller check] test_gate.py created or modified files inside evaluation/: "
+                        + ", ".join(dirty[:20])
+                        + ". Use tempfile.TemporaryDirectory() outside evaluation/ and delete leftover test artifacts in evaluation/.")
+            if "A" in TRACKS:        # 트랙 A는 regime마다 최종 시험 입력과 정답도 있어야 한다
+                regs = sorted(p.name for p in (EVAL / "inputs").glob("*") if p.is_dir()) or ["main"]
+                miss = [name for r in regs for name, d in ((f"{EVAL}/inputs/{r}", EVAL / "inputs" / r),
+                                                           (f"$AR_HIDDEN_DIR/final/inputs/{r}", HIDDEN / "final" / "inputs" / r),
+                                                           (f"$AR_HIDDEN_DIR/final/{r}", HIDDEN / "final" / r)) if not d.is_dir()]
+                if miss:
+                    log += "\n[Controller check] Missing Track A input or final-test directories: " + ", ".join(miss)
+            leaks = _scan_leaks(sorted(p for p in EVAL.rglob("*") if p.is_file()))
+            if leaks:
+                log += ("\n[Controller check] evaluation/ contains files that fail pre-push scan (local paths, hostname, tokens, or oversized files): "
+                        + ", ".join(leaks[:20])
+                        + ". Remove leftover logs/artifacts from evaluation/ and avoid hardcoded local paths or hostnames.")
         (OUT / "03_pilot" / "test_gate.log").write_text(log)
-        if r1.returncode == 0 and r2.returncode == 0 and not miss:
+        if r1.returncode == 0 and r2.returncode == 0 and not miss and not dirty and not leaks:
             return
         if attempt < BUDGET["max_crash_repairs"]:
             repair(OUT / "03_pilot", f"cd {EVAL} && python prepare.py && python test_gate.py", log, attempt + 1, env=BUILD_ENV)
@@ -2501,47 +2640,42 @@ def check_report(ch, ctx, rep_meta=None):
 
 # ---- 마지막: 보고서 확인 → 커밋 하나로 합쳐 원본 저장소의 새 브랜치로 가져와 push
 def scrub():
-    # 산출물 텍스트의 절대경로와 호스트명을 자리표시자로 바꾼다 (긴 문자열부터). 잠긴 평가 파일(EVAL)은 건드리지 않는다
+    # 산출물 텍스트(잠긴 파일 제외)의 절대경로와 호스트명을 자리표시자로 바꾼다 (긴 문자열부터).
+    # push_gate와 같은 기준으로, 확장자 목록 대신 크기 제한 이하의 정상 UTF-8 텍스트 파일 전체를 치환한다.
     m = {str(REPO): "<repo>", str(VENV): "<env>", str(RUN): "<run>", str(SRC): "<repo>", str(Path.home()): "~"}
     host = socket.gethostname()
     if len(host) >= 4:
         m[host] = "<host>"
     subs = sorted(m.items(), key=lambda kv: -len(kv[0]))
+    locked = set((STATE.get("locks") or {}).keys())
+    max_bytes = int(PROV["push"]["max_file_mb"] * 1e6)
     for p in OUT.rglob("*"):
-        if p.is_relative_to(EVAL):
+        if p.is_symlink() or not p.is_file():
             continue
-        if p.is_file() and p.suffix in (".md", ".json", ".tsv", ".csv", ".log", ".txt", ".py", ".sh", ".yaml"):
-            t = p.read_text(errors="replace")
-            new = t
-            for a, b in subs:
-                new = new.replace(a, b)
-            if new != t:
-                p.chmod(0o644)
-                p.write_text(new)
+        if str(p.relative_to(RUN)) in locked:
+            continue
+        if p.stat().st_size > max_bytes:
+            continue
+        raw = p.read_bytes()
+        if b"\x00" in raw:
+            continue
+        try:
+            t = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        new = t
+        for a, b in subs:
+            new = new.replace(a, b)
+        if new != t:
+            if not os.access(p, os.W_OK):
+                p.chmod(p.stat().st_mode | 0o200)
+            p.write_text(new, encoding="utf-8")
 
 
 def push_gate(ref):
     # ref에서 바뀐 파일의 절대경로, 호스트명, 토큰 꼴 문자열, 큰 파일을 찾는다. 찾은 줄의 내용은 보여 주지 않는다(토큰 노출 방지).
     # 작업 트리는 이때 (최고 커밋 + 산출물) 상태라 ref의 내용과 같다.
-    pats = [re.escape(str(Path.home())), r"ghp_[A-Za-z0-9]{20,}", r"github_pat_\w{20,}", r"sk-[A-Za-z0-9_-]{20,}",
-            r"xox[abprs]-[A-Za-z0-9-]{10,}", r"hooks\.slack\.com/services/", r"pypi-[A-Za-z0-9_-]{20,}", r"AKIA[0-9A-Z]{16}"]
-    host = socket.gethostname()
-    if len(host) >= 4:
-        pats.append(re.escape(host))
-    pat, problems = re.compile("|".join(pats)), []
-    for f in git("diff", "--name-only", STATE["base_commit"], ref).splitlines():
-        p = REPO / f
-        if not p.is_file():
-            continue
-        if p.stat().st_size > PROV["push"]["max_file_mb"] * 1e6:
-            problems.append(f"{f}: exceeds {PROV['push']['max_file_mb']} MB limit")
-            continue
-        try:
-            lines = p.read_text().splitlines()
-        except UnicodeDecodeError:
-            continue
-        problems += [f"{f}:{i}" for i, ln in enumerate(lines, 1) if pat.search(ln)]
-    return problems
+    return _scan_leaks([REPO / f for f in git("diff", "--name-only", STATE["base_commit"], ref).splitlines()], base=REPO)
 
 
 def remote_is_private(remote):

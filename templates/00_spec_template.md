@@ -19,7 +19,7 @@ workspace:
   focus_hint: []                  # 먼저 볼 모듈
 constraints:
   timing_rule: "single"           # 실행 한 번. "second_pass"면 두 번 돌려 두 번째 시간만 쓴다(첫 실행에 컴파일·캐시 비용이 섞일 때)
-  split_lock: []                  # 읽기 전용으로 잠글 분할·시드 파일 (클론 기준 상대경로)
+  split_lock: []                  # 읽기 전용으로 잠글 분할/시드 파일 또는 폴더 (클론 기준 상대경로. 폴더는 내부 파일 전체 잠금)
 evaluation_contract:              # (트랙 D) 주장마다 경향과 크기 수준으로 판정하므로 비워도 된다. 판정 기준은 builder가 정한다
   guard: "<깨지면 안 되는 조건: 수치 발산 없음, 정확도 기준 등>"
   metric: "<절대 점수 기준의 주 지표 이름과 단위 (예: 테스트 정확도, RMSE, ms). 기준선 대비 차이만 단독 주 지표로 쓰지 않는다>"
