@@ -46,7 +46,7 @@ vendors:
     fallback_on_quota: {provider: claude, model: opus, effort: xhigh}
 
   codex:
-    aliases: {sol: "gpt-6.2-sol", astra: "gpt-6.2-astra"}
+    aliases: {sol: "gpt-6.2-sol", astra: "gpt-6.3-astra"}
     efforts: [minimal, low, medium, high, xhigh, max]
     cmd: ["codex", "exec", "--skip-git-repo-check", "-m", "{model}", "-c", "model_reasoning_effort={effort}", "-o", "{out}"]
     full_flags: ["--dangerously-bypass-approvals-and-sandbox"]
