@@ -214,6 +214,7 @@ def save_state():
 ENV = dict(os.environ, VIRTUAL_ENV=str(VENV), PATH=f"{VENV / 'bin'}:{os.environ['PATH']}", PYTHONDONTWRITEBYTECODE="1")
 ENV.pop("PYTHONHOME", None)
 ENV.pop("AR_HIDDEN_DIR", None)
+ENV.pop("AR_BENCH_ONLY", None)                        # 교대 측정 라운드에서만 제어기가 켠다
 SCORE_ENV = dict(ENV, AR_HIDDEN_DIR=str(HIDDEN))     # 제어기가 prepare.py, test_gate.py, metrics.py를 돌릴 때만
 BUILD_ENV = dict(ENV, AR_HIDDEN_DIR=str(SELFTEST))   # builder 에이전트의 자기 점검용
 FINAL_ENV = dict(ENV, AR_HIDDEN_DIR=str(HIDDEN / "final"))   # 트랙 A 최종 시험 채점용 (본 실험 동안은 쓰지 않는다)
@@ -1023,6 +1024,10 @@ def bench_pair(work, commits, rounds):
     return runs
 
 
+# ponytail: 고정값. HiPauli·HiPatch 기록에서 같은 커밋끼리 비교했을 때 한 경우의 잡음이 최대 7.4%였다. 프로젝트마다 달라지면 계획서 항목으로 뺀다
+CASE_GAIN_PCT, CASE_LOSS_PCT = 10.0, 2.0
+
+
 def attempt_b(work):
     # 트랙 B 시도 1회: (1) 한 번 실행해 오류와 guard 확인 (crash면 수리) (2) 후보를 작업 브랜치에 임시 커밋
     # (3) 후보와 현재 최고 커밋을 번갈아 bench_rounds번씩 재고 중앙값을 비교한다 (라운드마다 순서를 바꿔 순서 효과를 줄인다)
@@ -1040,13 +1045,28 @@ def attempt_b(work):
     bm = statistics.median(bv) if bv else None
     cand_ok = all(x.get("guard_pass") for x in runs["cand"]) and len(cv) == len(runs["cand"])
     best_ok = all(x.get("guard_pass") for x in runs["best"]) and len(bv) == len(runs["best"])
-    # 경우별 변화율(%, 부호 그대로): secondary_metrics의 수치 키마다 라운드 중앙값끼리 비교. 다음 시도의 노트로 넘긴다
-    sec = {k: [x.get("secondary_metrics") or {} for x in runs[k] if x.get("guard_pass")] for k in runs}
-    case_delta = {key: round((statistics.median(c) / statistics.median(b) - 1) * 100, 1)
-                  for key in (sec["cand"][0] if sec["cand"] and sec["best"] else {})
-                  for c, b in [(nums(sec["cand"], key), nums(sec["best"], key))]
-                  if c and b and len(c) == len(sec["cand"]) and statistics.median(b)}
-    out = {"status": "ok", "guard_pass": cand_ok and best_ok, "case_delta_pct": case_delta,
+    # 경우별 비교: metrics.py의 "cases"(경우 이름: 측정값, 주 지표와 같은 단위와 방향)를 라운드 중앙값끼리 비교한다.
+    # 두 커밋의 모든 라운드가 guard를 통과하고 모든 라운드의 경우 이름과 유한한 값이 같을 때만 한다 (빠진 경우로 악화가 가려지지 않게)
+    # gain_pct는 양수가 좋아진 쪽. all_better/all_worse는 후보의 모든 라운드 값이 현재 최고의 모든 라운드 값보다 좋은지/나쁜지
+    cs = [x.get("cases") for x in runs["cand"] + runs["best"]]
+    keys = set(cs[0]) if cs and isinstance(cs[0], dict) else set()
+    same = cand_ok and best_ok and bool(keys) and all(isinstance(r, dict) and set(r) == keys and all(nums([r], k) for k in keys) for r in cs)
+    sign = -1 if DIRECTION == "lower_is_better" else 1
+    gain = {}
+    for key in sorted(keys) if same else []:
+        c, b = [r["cases"][key] for r in runs["cand"]], [r["cases"][key] for r in runs["best"]]
+        g = pct(statistics.median(c), statistics.median(b))
+        if g is not None:
+            gain[key] = {"gain_pct": g, "all_better": min(sign * v for v in c) > max(sign * v for v in b),
+                         "all_worse": max(sign * v for v in c) < min(sign * v for v in b)}
+    if len(gain) != len(keys):                          # 비교할 수 없는 경우(기준값 0 등)가 있으면 경우별 판정을 하지 않는다
+        gain = {}
+    # 한 경우라도 중앙값이 CASE_GAIN_PCT 이상 좋아지고 모든 라운드 값이 더 좋으며, 중앙값이 CASE_LOSS_PCT 이상 나빠지고
+    # 모든 라운드 값이 더 나쁜 경우가 없으면 채택 후보
+    won = [k for k, v in gain.items() if v["gain_pct"] >= CASE_GAIN_PCT and v["all_better"]]
+    lost = [k for k, v in gain.items() if v["gain_pct"] <= -CASE_LOSS_PCT and v["all_worse"]]
+    out = {"status": "ok", "guard_pass": cand_ok and best_ok, "case_gain": gain,
+           "case_win": max(won, key=lambda k: gain[k]["gain_pct"]) if won and not lost else None,
            "primary_metric": cm, "best_median": bm, "delta_pct": pct(cm, bm) if best_ok else None, "net_lines": net,
            "spread": (max(cv) - min(cv)) / 2 if cv else None,
            "wall_time_sec": statistics.median(nums(runs["cand"], "wall_time_sec") or [0]),
@@ -1687,7 +1707,7 @@ def audit_scoring():
     return "\n".join(lines), res
 
 
-def _write_pilot_caveats(aud_res, overridden=False):
+def _write_pilot_caveats(aud_res, overridden=False, pilot_failed=False):
     # 승인 시점의 채점 코드 설명과 사전 감사 결과를 파일로 고정해 Phase 5 감사와 최종 보고서에 전달한다
     codes = sorted(p.name for p in EVAL.iterdir() if p.suffix in (".py", ".sh"))
     verdict = (aud_res or {}).get("verdict", "unknown").upper()
@@ -1696,7 +1716,7 @@ def _write_pilot_caveats(aud_res, overridden=False):
         f"- Approved at: {time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"- Locked evaluation scripts: {', '.join(codes) or '(none)'}",
         f"- Pre-lock audit verdict: {verdict}" + (" (approved by user despite fatal findings)" if overridden else ""),
-    ]
+    ] + (["- Pilot: current code failed guard; approved by user anyway"] if pilot_failed else [])
     if (aud_res or {}).get("auditor"):
         parts.append(f"- Pre-lock auditor: {_fmt_model(aud_res.get('auditor'))}")
     if (aud_res or {}).get("independence_warning"):
@@ -1733,7 +1753,9 @@ def phase_gate_pilot():
     while True:
         exp_text = explain_scoring()
         aud_text, aud_res = audit_scoring()
-        blocked = aud_res.get("verdict") == "block"
+        audit_blocked = aud_res.get("verdict") == "block"
+        pilot_failed = "B" in TRACKS and "| FAIL |" in read(OUT / "03_pilot" / "pilot_table.md")   # 트랙 B: 수정 뒤 파일럿에서 현재 코드가 guard 실패
+        blocked = audit_blocked or pilot_failed
         tab = read(OUT / "03_pilot" / "pilot_table.md")
         fatals, majors = aud_res.get("fatal") or [], aud_res.get("major") or []
         say(f"[{RUN_ID}] Pilot complete. Review and approve the scoring harness.\n\n{tab}\n"
@@ -1745,16 +1767,18 @@ def phase_gate_pilot():
             + (f"- (+{len(majors) - 3} more)\n" if len(majors) > 3 else "")
             + f"\n{lead(read(OUT / '03_pilot' / 'scoring_explained.md'))}\n\n{read(OUT / '03_pilot' / 'pilot_brief.md')}")
         while True:                                  # 그 밖의 글은 안내 모델이 읽고 실수, 질문, 수정 지시를 가린다
-            msg = ("Pre-lock audit flagged fatal issue(s). y: lock anyway | q: stop | other text: ask or revise evaluation > "
+            why = " and ".join(x for x, on in (("Pre-lock audit flagged fatal issue(s)", audit_blocked),
+                                               ("Current code failed guard in the pilot", pilot_failed)) if on)
+            msg = (f"{why}. y: lock anyway | q: stop | other text: ask or revise evaluation > "
                    if blocked else "Enter or y: lock & start main loop | q: stop | other text: ask or revise evaluation > ")
             a = ask(msg)
             if blocked and a == "":
-                print("Bare Enter is disabled when pre-lock audit is BLOCK. Type 'y' to lock anyway, 'q' to stop, or enter fix instructions.", flush=True)
+                print(f"Bare Enter is disabled ({why}). Type 'y' to lock anyway, 'q' to stop, or enter fix instructions.", flush=True)
                 continue
             if a.lower() in ("", "y", "q") or gate_input(a):
                 break
         if a.lower() in ("", "y"):
-            _write_pilot_caveats(aud_res, overridden=blocked)
+            _write_pilot_caveats(aud_res, overridden=audit_blocked, pilot_failed=pilot_failed)
             lock_eval()
             git("add", "-A")                             # 파일럿 코드를 기준 커밋으로 (Phase 4의 reset·clean이 지우지 않게)
             git("commit", "--allow-empty", "-q", "-m", "pilot: evaluation harness approved")
@@ -2033,14 +2057,18 @@ def phase_track_ab(track):
             m = re.search(r"^SKIP:\s*(.+)", text, re.M)
             s = {"status": "skip", "guard_pass": None, "guard_reason": "Not implemented: " + (m[1].strip() if m else "no file changes")}
             delta, keep, simpler = None, False, False
+            work.mkdir(parents=True, exist_ok=True)
+            (work / "score.json").write_text(json.dumps(s, ensure_ascii=False, indent=2))   # 재개 시 이전 회차 점수가 남지 않게
         else:
             s = attempt_b(work)
             delta, mp = s.get("delta_pct"), CONTRACT.get("min_improvement_pct", 1.0)
             simpler = delta is not None and 0 <= delta < mp and (s.get("net_lines") or 0) < 0   # 성능 저하 없이 코드가 줄면 채택
-            keep = bool(s.get("guard_pass")) and delta is not None and (delta >= mp or simpler)
+            keep = bool(s.get("guard_pass")) and delta is not None and (delta >= mp or simpler or bool(s.get("case_win")))
         disc = [ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.startswith("DISCOVERY:")][:3]
         mech = [ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.startswith("MECHANISM:")][:2]
-        summary = ("(simplified) " if track == "B" and keep and simpler else "") + (f"[{cand.get('id')}] " if cand else "") \
+        win = s.get("case_win") if track == "B" and keep and not simpler and (delta or 0) < CONTRACT.get("min_improvement_pct", 1.0) else None
+        summary = ("(simplified) " if track == "B" and keep and simpler else "") \
+            + (f"(one case: {win} +{s['case_gain'][win]['gain_pct']:.1f}%) " if win else "") + (f"[{cand.get('id')}] " if cand else "") \
             + ("; ".join(disc) or s.get("guard_reason", ""))
         if keep:
             if track in ("A", "D"):
@@ -2069,8 +2097,8 @@ def phase_track_ab(track):
             row(it, STATE["best_commit"][:9] if keep else "-", status, s, delta, summary)
         fail_why = f" | reason: {s.get('guard_reason')}" if not keep and s.get("guard_reason") and s.get("guard_reason") not in summary else ""
         mech_str = f" | mechanism: {'; '.join(mech)}" if mech else ""
-        cd = sorted((s.get("case_delta_pct") or {}).items(), key=lambda kv: -abs(kv[1]))[:4]   # 제어기 실측 (worker 추정과 구분)
-        case_str = f" | measured vs best (raw %): {', '.join(f'{k} {v:+.1f}' for k, v in cd)}" if cd else ""
+        cd = sorted((s.get("case_gain") or {}).items(), key=lambda kv: -abs(kv[1]["gain_pct"]))[:4]   # 트랙 B 제어기 실측 (worker 추정과 구분)
+        case_str = " | measured vs best (%, + is better): " + ", ".join(f"{k} {v['gain_pct']:+.1f}" for k, v in cd) if cd else ""
         with open(notes, "a") as f:
             f.write(f"- {track} iter {it} [{status}] {summary}{mech_str}{case_str}{fail_why}\n")
         model_sec, exec_sec = round(t_model - t_start, 1), round(time.time() - t_model, 1)
