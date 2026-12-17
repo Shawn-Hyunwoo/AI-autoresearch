@@ -716,7 +716,7 @@ def run_once(script, res, seed=0, extra=None):
     return rc, log, wall
 
 
-def score(res, wall, regime=None, final=False, verify=True):
+def score(res, wall, regime=None, final=False, verify=True, extra=None):
     # metrics.py는 제어기만 돌리고, 이때만 숨긴 정답 경로를 넘긴다. regime은 prepare.py가 미리 만든 입력 변형의 이름
     # final=True면 최종 시험 정답으로 채점한다. 입력을 바꿔 끼운 동안이라 잠금 확인은 부르는 쪽이 앞뒤로 한다
     # ponytail: 에이전트와 같은 리눅스 사용자라 정답 폴더를 일부러 찾아 읽는 것까지는 막지 못한다 (막으려면 별도 사용자나 컨테이너)
@@ -724,20 +724,20 @@ def score(res, wall, regime=None, final=False, verify=True):
         verify_locks()
     to = RUN_TIMEOUT * 60 if RUN_TIMEOUT else None
     r = sh([PY, str(EVAL / "metrics.py"), str(res)] + ([regime] if regime else []), check=False,
-           env=FINAL_ENV if final else SCORE_ENV, timeout=to)
+           env=dict(FINAL_ENV if final else SCORE_ENV, **(extra or {})), timeout=to)
     s = last_json(r.stdout) or {"guard_pass": False, "primary_metric": None,
                                  "guard_reason": f"No metrics.py JSON output: {r.stderr[-300:]}"}
     s.setdefault("wall_time_sec", wall)
     return s
 
 
-def run_case(work, script, seed=0, by_case=False, done=None):
+def run_case(work, script, seed=0, by_case=False, done=None, extra=None):
     # script를 실행해 work/result에 결과를 만들고 채점한다. 비정상 종료(crash)면 수리 후 다시 돈다.
     # by_case=True(트랙 A 본 실험)면 result 아래 경우별 폴더(<모델 id> 또는 <모델 id>@<regime>)를 하나씩 채점한다.
     # done: 이미 돌려 둔 실행의 (종료 코드, 로그, 시간). 있으면 첫 실행을 건너뛰고 그 결과를 채점한다
     res = work / "result"
     for attempt in range(BUDGET["max_crash_repairs"] + 1):
-        rc, log, wall = done if done and attempt == 0 else run_once(script, res, seed)
+        rc, log, wall = done if done and attempt == 0 else run_once(script, res, seed, extra)
         work.mkdir(parents=True, exist_ok=True)
         (work / "run.log").write_text(log)
         if rc == 0:
@@ -754,7 +754,7 @@ def run_case(work, script, seed=0, by_case=False, done=None):
         s = {"status": "ok", "wall_time_sec": wall, "cases": cases or {"(no case dir)": {
             "guard_pass": False, "primary_metric": None, "guard_reason": "No per-case subdirectories found under result/"}}}
     else:
-        s = score(res, wall)
+        s = score(res, wall, extra=extra)
         s["status"] = "ok"
     s["repaired"] = attempt > 0
     (work / "score.json").write_text(json.dumps(s, ensure_ascii=False, indent=2))
@@ -1006,14 +1006,15 @@ def attempt_a(work):
 
 def bench_pair(work, commits, rounds):
     # 커밋 둘을 라운드마다 순서를 바꿔 번갈아 잰다(순서 효과를 줄인다). 반환: {이름: [채점 결과, ...]}
-    runs, order = {k: [] for k in commits}, list(commits)
+    # guard는 커밋마다 이미 통과했으므로 라운드에서는 AR_BENCH_ONLY=1로 metric 세트만 돈다 (이 변수를 모르는 예전 하네스는 전부 돈다)
+    runs, order, bo = {k: [] for k in commits}, list(commits), {"AR_BENCH_ONLY": "1"}
     for r in range(rounds):
         for label in (order if r % 2 == 0 else order[::-1]):
             git("checkout", "-q", "-f", "--detach", commits[label])
             git("clean", "-fd")
             d = work / f"round_{r + 1}_{label}"
-            rc, log, wall = run_once(EVAL / "run_bench.sh", d / "result")
-            sc = score(d / "result", wall) if rc == 0 else {
+            rc, log, wall = run_once(EVAL / "run_bench.sh", d / "result", extra=bo)
+            sc = score(d / "result", wall, extra=bo) if rc == 0 else {
                 "guard_pass": False, "primary_metric": None, "guard_reason": f"Crashed during benchmark: {log[-200:]}"}
             (d / "score.json").write_text(json.dumps(sc, ensure_ascii=False, indent=2))
             runs[label].append(sc)
@@ -1039,7 +1040,13 @@ def attempt_b(work):
     bm = statistics.median(bv) if bv else None
     cand_ok = all(x.get("guard_pass") for x in runs["cand"]) and len(cv) == len(runs["cand"])
     best_ok = all(x.get("guard_pass") for x in runs["best"]) and len(bv) == len(runs["best"])
-    out = {"status": "ok", "guard_pass": cand_ok and best_ok,
+    # 경우별 변화율(%, 부호 그대로): secondary_metrics의 수치 키마다 라운드 중앙값끼리 비교. 다음 시도의 노트로 넘긴다
+    sec = {k: [x.get("secondary_metrics") or {} for x in runs[k] if x.get("guard_pass")] for k in runs}
+    case_delta = {key: round((statistics.median(c) / statistics.median(b) - 1) * 100, 1)
+                  for key in (sec["cand"][0] if sec["cand"] and sec["best"] else {})
+                  for c, b in [(nums(sec["cand"], key), nums(sec["best"], key))]
+                  if c and b and len(c) == len(sec["cand"]) and statistics.median(b)}
+    out = {"status": "ok", "guard_pass": cand_ok and best_ok, "case_delta_pct": case_delta,
            "primary_metric": cm, "best_median": bm, "delta_pct": pct(cm, bm) if best_ok else None, "net_lines": net,
            "spread": (max(cv) - min(cv)) / 2 if cv else None,
            "wall_time_sec": statistics.median(nums(runs["cand"], "wall_time_sec") or [0]),
@@ -1344,7 +1351,7 @@ def write_lessons():
     sel = json.loads(read(OUT / "02_ideation" / "02_selected.json") or "{}")
     lines = [f"- Dropped in debate {c.get('id')}" + (f" ({c['title']})" if c.get("title") else "") + f": {c.get('reason', '')}"
              for c in sel.get("dropped_candidates") or []]
-    lines += [ln for ln in read(MAIN / "notes.md").splitlines() if re.search(r"\[(discard|crash)\]", ln)]
+    lines += [ln for ln in read(MAIN / "notes.md").splitlines() if re.search(r"\[(discard|crash|skip)\]", ln)]
     lines += [f"- Final test guard failed {k}: {v.get('guard_reason', '')[:200]}"
               for k, v in json.loads(read(MAIN / "final_test.json") or "{}").items() if not v.get("guard_pass")]
     v = (STATE.get("track_C") or {}).get("verdict")
@@ -1537,6 +1544,9 @@ def pilot_runs():
                     enumerate(items)))
         rows = {name: run_case(pilot / name, script, done=pre.get(name) if pre.get(name, (1,))[0] == 0 else None)
                 for name, script in cases.items()}
+        if "B" in TRACKS:   # 교대 측정 라운드가 쓰는 guard 생략 모드도 현재 코드에서 통과해야 한다
+            rows["current_code_bench_only"] = run_case(pilot / "current_code_bench_only", EVAL / "run_bench.sh",
+                                                       extra={"AR_BENCH_ONLY": "1"})
     what = _case_descriptions()
     g4 = lambda x: f"{x:.4g}" if isinstance(x, float) else x
     row_secs = {k: _extract_secondary(v) for k, v in rows.items()}
@@ -1574,6 +1584,8 @@ def phase_pilot():
                     .get("sota_baselines") or []}
         ok, why = any(v.get("guard_pass") for k, v in rows.items() if k not in base_ids), \
             "No selected candidate passed guard (baselines excluded)"
+    elif "B" in TRACKS:
+        ok, why = all(v.get("guard_pass") for v in rows.values()), "Current code failed guard (full or AR_BENCH_ONLY mode)"
     else:
         ok, why = any(v.get("guard_pass") for v in rows.values()), "0 cases passed guard"
     if not ok:
@@ -2016,6 +2028,11 @@ def phase_track_ab(track):
             s = attempt_a(work)
             delta = None
             keep = bool(s.get("guard_pass"))
+        elif re.search(r"^SKIP:", text, re.M) or not git("status", "--porcelain"):
+            # 구현하지 않은 시도(상한 실측으로 포기 등)나 바뀐 파일이 없는 시도는 측정하지 않는다
+            m = re.search(r"^SKIP:\s*(.+)", text, re.M)
+            s = {"status": "skip", "guard_pass": None, "guard_reason": "Not implemented: " + (m[1].strip() if m else "no file changes")}
+            delta, keep, simpler = None, False, False
         else:
             s = attempt_b(work)
             delta, mp = s.get("delta_pct"), CONTRACT.get("min_improvement_pct", 1.0)
@@ -2044,7 +2061,7 @@ def phase_track_ab(track):
             git("reset", "--hard", STATE["best_commit"])
             git("clean", "-fd")
             T["stale"] += 1
-        status = "keep" if keep else ("crash" if s["status"] == "crash" else "discard")
+        status = "keep" if keep else (s["status"] if s["status"] in ("crash", "skip") else "discard")
         if track in ("A", "D") and s.get("cases"):      # 트랙 A는 경우(모델 × regime)마다, 트랙 D는 주장마다 한 줄
             for i, (name, c) in enumerate(s["cases"].items()):
                 row(f"{it}:{name}", STATE["best_commit"][:9] if keep else "-", status, c, None, summary if i == 0 else "")
@@ -2052,8 +2069,10 @@ def phase_track_ab(track):
             row(it, STATE["best_commit"][:9] if keep else "-", status, s, delta, summary)
         fail_why = f" | reason: {s.get('guard_reason')}" if not keep and s.get("guard_reason") and s.get("guard_reason") not in summary else ""
         mech_str = f" | mechanism: {'; '.join(mech)}" if mech else ""
+        cd = sorted((s.get("case_delta_pct") or {}).items(), key=lambda kv: -abs(kv[1]))[:4]   # 제어기 실측 (worker 추정과 구분)
+        case_str = f" | measured vs best (raw %): {', '.join(f'{k} {v:+.1f}' for k, v in cd)}" if cd else ""
         with open(notes, "a") as f:
-            f.write(f"- {track} iter {it} [{status}] {summary}{mech_str}{fail_why}\n")
+            f.write(f"- {track} iter {it} [{status}] {summary}{mech_str}{case_str}{fail_why}\n")
         model_sec, exec_sec = round(t_model - t_start, 1), round(time.time() - t_model, 1)
         T.setdefault("timing", []).append({"iter": it, "model_sec": model_sec, "exec_sec": exec_sec, "status": status})
         if (work / "score.json").exists():
@@ -2076,7 +2095,7 @@ def phase_track_ab(track):
 
         act_tag = f" Act {act}" if track == "A" else ""
         print(f"\n[{track} {it}/{BUDGET['max_iterations']}{act_tag} done] "
-              f"{ {'keep': 'KEPT', 'discard': 'DISCARDED', 'crash': 'CRASH'}[status]}"
+              f"{ {'keep': 'KEPT', 'discard': 'DISCARDED', 'crash': 'CRASH', 'skip': 'SKIPPED'}[status]}"
               f"{'' if keep else ' (' + (s.get('guard_reason') or 'below threshold')[:120] + ')'}, "
               f"model {_fmt_dur(model_sec)} + exec/score {_fmt_dur(exec_sec)}\n"
               + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]) + metric_lines,
