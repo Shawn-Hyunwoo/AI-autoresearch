@@ -3,7 +3,7 @@
 (function () {
   const SPEEDS = [0.5, 1, 1.5, 2];
   let speedIdx = 1; // default 1x
-  let currentTrack = "A";
+  let currentTrack = "B";   // 가장 이해하기 쉬운 실행을 먼저 보여 준다
   let currentTrackASub = "mc";
   let currentLang = detectInitialLang();
   let heroCtrl = null;
@@ -124,6 +124,11 @@
       tagEl.hidden = currentTrack === "A";
     }
     if (qEl) qEl.textContent = pickText(sc.question);
+    const noteEl = document.getElementById("scenario-note");
+    if (noteEl) {
+      noteEl.textContent = pickText(sc.note);
+      noteEl.hidden = !sc.note;
+    }
     if (linkEl && SCENARIO_DEMO_HASH[key]) {
       linkEl.setAttribute("href", "demos.html" + SCENARIO_DEMO_HASH[key]);
     }

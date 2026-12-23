@@ -15,14 +15,6 @@ window.AR_DEMOS_I18N = {
     hero_repo_btn: "Open runs repository",
     hero_back_btn: "Overview",
 
-    stat_runs_lbl: "Completed runs",
-    stat_runs_sub: "All 4 tracks: A (2), B, C, D",
-    stat_calls_lbl: "Total model calls",
-    stat_calls_sub: "45 Claude, 31 Gemini, 13 Codex",
-    stat_fatal_lbl: "Fatal flaws flagged",
-    stat_fatal_sub: "Caught by auditors, all 6 accepted",
-    stat_fixes_lbl: "Report auto-fixes",
-    stat_fixes_sub: "+1 logged unapplied in Track B",
 
     ov_title: "Run summary across Tracks A to D",
     ov_sub: "Click any row to jump directly to its scored results table, audit findings, and GitHub artifacts below. Compute time excludes human checkpoint wait.",
@@ -75,14 +67,6 @@ window.AR_DEMOS_I18N = {
     hero_repo_btn: "실행 기록 저장소 열기",
     hero_back_btn: "메인으로",
 
-    stat_runs_lbl: "완료된 실행",
-    stat_runs_sub: "전 트랙 완료: A(2건), B, C, D",
-    stat_calls_lbl: "총 모델 호출",
-    stat_calls_sub: "Claude 45, Gemini 31, Codex 13",
-    stat_fatal_lbl: "적발된 치명 결함",
-    stat_fatal_sub: "감사가 지적, 6건 모두 작성 모델 인정",
-    stat_fixes_lbl: "보고서 자동 교정",
-    stat_fixes_sub: "트랙 B 미적용 지적 1건 별도 기록",
 
     ov_title: "트랙 A~D 실제 실행 요약",
     ov_sub: "행을 누르면 아래의 제어기 채점 표, 감사 지적, GitHub 원본 링크로 바로 이동합니다. 계산 시간은 사람 확인 대기 시간을 뺀 값입니다.",
@@ -140,12 +124,12 @@ window.AR_DEMOS_RUNS = [
       ko: "같은 함수 계산 예산에서 분산 감소 기법들은 기본 몬테카를로와 Sobol' 준몬테카를로 대비 어느 구간에서 유리하고 어느 구간에서 불리한가?"
     },
     overviewResult: {
-      en: "78/78 unseen cases passed; scrambled Sobol' + OLS control (BASE_6_RQMC) led 6/7 regimes (0.00754 vs 0.977), both proposals lost to controls",
-      ko: "미사용 최종 78/78 통과, BASE_6_RQMC가 7개 중 6개 구간 1위(0.00754 대 0.977), 새 제안 2종 모두 기준선에 패배"
+      en: "Both new proposals lost to existing methods. The best existing method cut the error from 0.977 (plain Monte Carlo) to 0.00754",
+      ko: "새 제안 2종 모두 기존 방법에 패배. 가장 좋은 기존 방법은 오차를 0.977(단순 몬테카를로)에서 0.00754로 줄임"
     },
     verdict: {
-      en: "Across all 78 unseen final-holdout cases (normalized RMSE where 1.0 = plain MC, lower is better), scrambled Sobol' paired with a single-net least-squares control variate (BASE_6_RQMC) led 6 of 7 regimes (49x to 2,318x lower error than plain MC). As the report notes, that gap comes largely from exact polynomial/cosine cancellation on oscillatory_sum; on the other 6 families BASE_6_RQMC nearly matched BASE_2 while costing 9.4x to 19x more runtime on the main and large regimes (audit). On osc_phase, mirrored Sobol' pairs (BASE_3_sobol) led at 0.154. Both new proposals failed to beat simpler controls: D1_B_sobol lost to BASE_3_sobol, and D2_A triggered its pre-registered rejection rule.",
-      ko: "미사용 최종 평가 78개 케이스(기본 MC 오차 = 1.0, 낮을수록 우수)에서 전체 표본에 최소제곱 제어변량을 결합한 Sobol'(BASE_6_RQMC)이 7개 중 6개 구간 1위를 차지했습니다(기본 MC 대비 49배~2,318배 낮은 오차). 보고서에서 밝혔듯 이 격차는 oscillatory_sum 계열의 기저 일치 효과 덕분이며, 나머지 6개 계열에서는 BASE_2와 거의 비슷하면서 주요 대형 구간에서 실행 시간이 9.4~19배 더 들었습니다(감사 확인). 진동 구간(osc_phase)에서는 대칭 쌍 Sobol'(BASE_3_sobol)이 0.154로 1위에 올랐습니다. 새 제안 2종은 단순 기준선을 넘지 못해 D1_B_sobol은 BASE_3_sobol에 밀렸고 D2_A는 미리 정한 기각 조건에 걸려 폐기되었습니다."
+      en: "Across all 78 unseen final-holdout cases (normalized RMSE where 1.0 = plain MC, lower is better), Sobol' sampling with a least-squares correction led 6 of 7 regimes (49x to 2,318x lower error than plain MC). As the report notes, that gap comes largely from exact polynomial/cosine cancellation on oscillatory_sum; on the other 6 families it nearly matched plain Sobol' while costing 9.4x to 19x more runtime on the main and large regimes (audit). On osc_phase, mirrored Sobol' pairs led at 0.154. Both new proposals failed to beat simpler methods: proposal 1 lost to the mirrored pairs, and proposal 2 met its pre-set rejection rule.",
+      ko: "미사용 최종 평가 78개 케이스(기본 MC 오차 = 1.0, 낮을수록 우수)에서 Sobol' 표본에 최소제곱 보정을 더한 방법이 7개 중 6개 구간 1위를 차지했습니다(기본 MC 대비 49배~2,318배 낮은 오차). 보고서에서 밝혔듯 이 격차는 oscillatory_sum 계열의 기저 일치 효과 덕분이며, 나머지 6개 계열에서는 기본 Sobol'과 거의 비슷하면서 주요 대형 구간에서 실행 시간이 9.4~19배 더 들었습니다(감사 확인). 진동 구간(osc_phase)에서는 대칭 쌍 Sobol'이 0.154로 1위에 올랐습니다. 새 제안 2종은 더 단순한 방법을 넘지 못했습니다. 제안 1은 대칭 쌍에 밀렸고 제안 2는 미리 정한 기각 조건에 걸려 폐기되었습니다."
     },
     rolesLine: {
       en: "Writer & Reporter: Claude | Auditors: Gemini (agy), Codex | Checker: Gemini (agy) | Human checkpoints: 3",
@@ -167,23 +151,23 @@ window.AR_DEMOS_RUNS = [
       ko: ["방법", "main", "저차원", "고차원", "진동 구간", "결과"]
     },
     tableRows: [
-      { cells: ["BASE_1 (plain MC)", "0.977", "0.981", "0.983", "0.976", { en: "Reference (~1.0)", ko: "기준선 (약 1.0)" }] },
-      { cells: ["BASE_2 (scrambled Sobol')", "0.0149", "0.000711", "0.0369", "0.259", { en: "Strong QMC baseline", ko: "기본 QMC 기준선" }] },
+      { cells: ["Plain MC (BASE_1)", "0.977", "0.981", "0.983", "0.976", { en: "Reference (~1.0)", ko: "기준선 (약 1.0)" }] },
+      { cells: ["Scrambled Sobol' (BASE_2)", "0.0149", "0.000711", "0.0369", "0.259", { en: "Strong QMC baseline", ko: "기본 QMC 기준선" }] },
       {
         highlight: "pass",
-        cells: ["BASE_6_RQMC (Sobol' + OLS)", "0.00754", "0.000423", "0.0156", "0.259", { en: "Best in 6/7 regimes", ko: "7개 중 6개 구간 1위" }]
+        cells: ["Sobol' + least squares (BASE_6_RQMC)", "0.00754", "0.000423", "0.0156", "0.259", { en: "Best in 6/7 regimes", ko: "7개 중 6개 구간 1위" }]
       },
       {
         highlight: "pass",
-        cells: ["BASE_3_sobol (mirrored Sobol')", "0.0265", "0.00223", "0.0558", "0.154", { en: "Best in osc_phase", ko: "진동 구간 1위" }]
+        cells: ["Mirrored Sobol' (BASE_3_sobol)", "0.0265", "0.00223", "0.0558", "0.154", { en: "Best in osc_phase", ko: "진동 구간 1위" }]
       },
       {
         highlight: "warn",
-        cells: ["D1_B_sobol (proposal 1)", "0.111", "0.00624", "0.422", "0.174", { en: "Lost to BASE_3_sobol", ko: "단순 대칭 짝에 패배" }]
+        cells: ["Proposal 1 (D1_B_sobol)", "0.111", "0.00624", "0.422", "0.174", { en: "Lost to mirrored Sobol'", ko: "단순 대칭 짝에 패배" }]
       },
       {
         highlight: "warn",
-        cells: ["D2_A (proposal 2)", "0.0549", "0.00725", "0.0951", "0.351", { en: "Rejected by rule", ko: "기각 조건 충족" }]
+        cells: ["Proposal 2 (D2_A)", "0.0549", "0.00725", "0.0951", "0.351", { en: "Rejected by rule", ko: "기각 조건 충족" }]
       }
     ],
     audits: [
@@ -231,12 +215,12 @@ window.AR_DEMOS_RUNS = [
       ko: "유한 샷(256, 1024)과 탈분극 노이즈(p=0.01) 환경에서 변분 양자 분류기가 잘 튜닝된 고전 커널과 푸리에 대리 모델을 앞서는가?"
     },
     overviewResult: {
-      en: "Classical D2_A 0.970 vs 4 main prior-free quantum models 0.680-0.757 (n=6); auditors flagged 3 fatal methodology flaws",
-      ko: "6큐빗 고전 D2_A 0.970 대 사전정보 없는 주요 양자 0.680~0.757, 감사가 치명 결함 3건 적발"
+      en: "The classical model reached 0.970 accuracy against 0.680 to 0.757 for the main quantum models (6 qubits); auditors flagged 3 fatal flaws",
+      ko: "6큐빗에서 고전 모델 정확도 0.970, 주요 양자 모델은 0.680~0.757. 감사가 치명 결함 3건 적발"
     },
     verdict: {
-      en: "No tested quantum classifier beat the classical surrogates. On the unseen 6-qubit holdout (200 train), classical group-sparse Fourier logistic regression (D2_A) scored 0.970 accuracy, ahead of the 4 main prior-free quantum models (D1_A, D2_C_all, BASE_8, BASE_7) by 21 to 29 percentage points (additional ablation controls scored 0.647 to 0.667). Cross-vendor auditors flagged 3 fatal flaws in the initial comparisons, leading the report writer to retract the Bell shot-efficiency and entanglement-advantage claims.",
-      ko: "시험한 어떤 양자 분류기도 고전 대리 모델을 넘지 못했습니다. 6큐빗 미사용 최종 평가(학습 200개)에서 고전 군-희소 푸리에 모델(D2_A)이 정확도 0.970을 기록해 사전정보 없는 주요 양자 모델 4종(D1_A, D2_C_all, BASE_8, BASE_7)을 21~29%p 앞섰습니다(별도 양자 대조군은 0.647~0.667). 타사 감사가 초기 비교의 치명 결함 3건을 찾아냈고 작성 모델이 이를 받아들여 Bell 샷 효율 우위와 얽힘 효과 주장을 모두 철회했습니다."
+      en: "No tested quantum classifier beat the classical surrogates. On the unseen 6-qubit holdout (200 train), classical group-sparse Fourier logistic regression scored 0.970 accuracy, ahead of the 4 main prior-free quantum models by 21 to 29 percentage points (additional ablation controls scored 0.647 to 0.667). Cross-vendor auditors flagged 3 fatal flaws in the initial comparisons, leading the report writer to retract the Bell shot-efficiency and entanglement-advantage claims.",
+      ko: "시험한 어떤 양자 분류기도 고전 대리 모델을 넘지 못했습니다. 6큐빗 미사용 최종 평가(학습 200개)에서 고전 군-희소 푸리에 모델이 정확도 0.970을 기록해 사전정보 없는 주요 양자 모델 4종을 21~29%p 앞섰습니다(별도 양자 대조군은 0.647~0.667). 타사 감사가 초기 비교의 치명 결함 3건을 찾아냈고 작성 모델이 이를 받아들여 Bell 샷 효율 우위와 얽힘 효과 주장을 모두 철회했습니다."
     },
     calls: { total: 20, detail: "Claude 10, Gemini 7, Codex 3" },
     rolesLine: {
@@ -260,15 +244,15 @@ window.AR_DEMOS_RUNS = [
     tableRows: [
       {
         highlight: "pass",
-        cells: ["D2_A (Group-Sparse Fourier)", "0.933", "0.970", "0.940", { en: "Classical (no prior)", ko: "고전 (사전정보 없음)" }]
+        cells: ["Group-sparse Fourier (D2_A)", "0.933", "0.970", "0.940", { en: "Classical (no prior)", ko: "고전 (사전정보 없음)" }]
       },
-      { cells: ["D1_A (Bell readout)", "0.873", "0.757", "0.700", { en: "Quantum (no prior)", ko: "양자 (사전정보 없음)" }] },
-      { cells: ["D2_C_all (all matchings)", "0.873", "0.723", "0.707", { en: "Quantum (no prior)", ko: "양자 (사전정보 없음)" }] },
-      { cells: ["BASE_8 (projected kernel)", "0.717", "0.707", "0.677", { en: "Quantum kernel", ko: "양자 커널" }] },
-      { cells: ["BASE_7 (fidelity kernel)", "0.700", "0.680", "-", { en: "Quantum kernel", ko: "양자 커널" }] },
+      { cells: ["Bell readout (D1_A)", "0.873", "0.757", "0.700", { en: "Quantum (no prior)", ko: "양자 (사전정보 없음)" }] },
+      { cells: ["All matchings (D2_C_all)", "0.873", "0.723", "0.707", { en: "Quantum (no prior)", ko: "양자 (사전정보 없음)" }] },
+      { cells: ["Projected kernel (BASE_8)", "0.717", "0.707", "0.677", { en: "Quantum kernel", ko: "양자 커널" }] },
+      { cells: ["Fidelity kernel (BASE_7)", "0.700", "0.680", "-", { en: "Quantum kernel", ko: "양자 커널" }] },
       {
         highlight: "warn",
-        cells: ["D2_C vs D2_C_twin (prior)", "0.937 / 0.960", "0.890 / 0.907", "0.860 / 0.870", { en: "Generator pairing prior (classical wins)", ko: "생성기 짝 사전정보 (고전 우세)" }]
+        cells: ["With prior: quantum / classical (D2_C / D2_C_twin)", "0.937 / 0.960", "0.890 / 0.907", "0.860 / 0.870", { en: "Generator pairing prior (classical wins)", ko: "생성기 짝 사전정보 (고전 우세)" }]
       }
     ],
     audits: [
@@ -416,12 +400,12 @@ window.AR_DEMOS_RUNS = [
       ko: "유한 차원 SPD 행렬의 고윳값이 [m, M] 안에 있고 평균과 분산이 주어졌을 때 기존 연속 상계보다 엄밀히 좁은 닫힌 상계를 증명할 수 있는가?"
     },
     overviewResult: {
-      en: "Closed-form B_n and B_n_low proved; Round 2 logic_sound=true, 0 counterexamples (266+833 probes), tightness_ok=false flagged as major",
-      ko: "유한 n 정확 상계 B_n, 하계 B_n_low 증명, 2차 반례 0건 및 logic_sound=true, tightness_ok=false 중대 지적"
+      en: "Exact upper and lower bounds proved, 0 counterexamples in the final round; one automatic check on the bound's tightness did not pass",
+      ko: "정확한 상계와 하계를 증명, 최종 라운드 반례 0건. 상계가 얼마나 빈틈없는지 보는 자동 검사 하나는 미통과"
     },
     verdict: {
-      en: "Using cubic polynomial root-perturbation (preserving mean and variance while strictly lowering determinant), the prover derived exact finite-n maximum B_n and minimum B_n_low in closed form, strictly tightening the classical Bai-Golub continuous bound B_v. Round 1 refutation caught 2 flaws (m -> 0 divergence and replication scaling); Round 2 proved both properties and passed proof soundness (logic_sound=true) with 0 counterexamples across all 4 probe categories, while the automated bound-tightness flag (tightness_ok) stayed false under replication and was raised as a major audit finding.",
-      ko: "3차 다항식 근 섭동 논증으로 유한 차원 정확 최댓값 B_n과 최솟값 B_n_low의 닫힌 공식을 유도해 기존 Bai-Golub 연속 상계 B_v를 엄밀히 좁혔습니다. 1차 반박이 m -> 0 발산과 복제 배증 허점 2건을 잡아내자 2차에서 두 성질을 명제로 보강해 논리 건전성(logic_sound=true)과 4범주 반례 0건을 통과했습니다. 다만 차원 배증 시 비율이 수렴하면서 미세하게 늘어나는 특성 때문에 자동 상한 정밀도 플래그(tightness_ok)는 false로 남아 감사에서 중대 지적으로 올라왔습니다."
+      en: "The prover derived exact maximum and minimum values in closed form for any finite size, strictly tighter than the known Bai-Golub bound. In round 1 the refuter found 2 flaws. Round 2 fixed both, and the proof passed with 0 counterexamples across all 4 input types. One automatic check did not pass: as the size doubled, the ratio of the bound to the true value converged but still grew slightly, and the audits raised this as a major finding.",
+      ko: "유한한 크기에서 정확한 최댓값과 최솟값의 공식을 유도해 기존 Bai-Golub 상계보다 엄밀히 좁혔습니다. 1차 반박에서 허점 2건이 나왔고, 2차에서 둘 다 보완해 네 종류 입력에서 반례 0건으로 통과했습니다. 자동 검사 하나는 통과하지 못했습니다. 크기를 두 배씩 키우면 상계와 실제 값의 비율이 수렴하면서도 조금씩 커지기 때문이며, 감사에서 중대 지적으로 올라왔습니다."
     },
     calls: { total: 18, detail: "Claude 7, Gemini 7, Codex 4" },
     rolesLine: {
@@ -435,8 +419,8 @@ window.AR_DEMOS_RUNS = [
     checkerSummary: { en: "5 applied", ko: "5곳 적용" },
     tableSource: "04_main/round_2_verdict.json & 06_report.md (replicated (1,2,3,4))",
     tableNote: {
-      en: "logic_sound = formal proof validity; tightness_ok = automated non-increasing ratio test as dimension n doubles.",
-      ko: "logic_sound는 증명 논리 건전성, tightness_ok는 차원 n을 두 배씩 키울 때 상한 비율이 커지지 않는지 보는 자동 검사입니다."
+      en: "The tightness check tests whether the ratio of the bound to the true value stops growing as the size n doubles.",
+      ko: "정밀도 자동 검사는 크기 n을 두 배씩 키울 때 상계와 실제 값의 비율이 더 커지지 않는지 봅니다."
     },
     tableCols: {
       en: ["Check / Dimension", "Value", "Detail"],
@@ -445,11 +429,11 @@ window.AR_DEMOS_RUNS = [
     tableRows: [
       {
         highlight: "warn",
-        cells: [{ en: "Round 1 Refutation", ko: "1차 반박 판정" }, "logic_sound: false", { en: "833 probes, 0 counterexamples, 2 flaws caught", ko: "833건 반례 0건, 논리 허점 2건 적발" }]
+        cells: [{ en: "Round 1 Refutation", ko: "1차 반박 판정" }, { en: "Proof not accepted", ko: "증명 불통과" }, { en: "833 probes, 0 counterexamples, 2 flaws caught", ko: "833건 반례 0건, 논리 허점 2건 적발" }]
       },
       {
         highlight: "pass",
-        cells: [{ en: "Round 2 Refutation", ko: "2차 반박 판정 (최종)" }, "logic_sound: true", { en: "266 probes (42 extreme, 119 singular, 42 eq, 63 typical), 0 counterexamples; tightness_ok: false", ko: "266건 4범주 반례 0건 통과, tightness_ok: false" }]
+        cells: [{ en: "Round 2 Refutation", ko: "2차 반박 판정 (최종)" }, { en: "Proof accepted", ko: "증명 통과" }, { en: "266 probes (42 extreme, 119 singular, 42 eq, 63 typical), 0 counterexamples; tightness check not passed", ko: "266건 4범주 반례 0건, 정밀도 자동 검사는 미통과" }]
       },
       { cells: ["n = 8 (replicated)", "B_n = 0.137791", "G = 0.121777, B_n / G = 1.1315 (B_v = 0.142308)"] },
       { cells: ["n = 16 (replicated)", "B_n = 0.138767", "G = 0.121777, B_n / G = 1.1395"] },
@@ -462,8 +446,8 @@ window.AR_DEMOS_RUNS = [
         who: "Auditors: Gemini (agy) x2 (Auditor 2 via Codex call-limit fallback)",
         badge: { en: "0 fatal (major logged)", ko: "치명 0건 (중대 지적)" },
         text: {
-          en: "Note: Auditor 2 was assigned to Codex, hit the spec call limit (run_limits: {codex: 4}; codex -> agy in state.json), and ran on Gemini while 05_audit.md retained the assigned header. Both audits confirmed proof soundness and 0 counterexamples, and raised tightness_ok=false (strict non-increasing rule vs bounded convergence under B_v/G = 1.1686) plus Equal Variable theorem novelty scope as major findings.",
-          ko: "참고: 감사 2는 Codex에 배정되었으나 계획서의 호출 상한(run_limits: {codex: 4}, state.json의 codex -> agy)에 걸려 실제 실행은 Gemini가 맡았습니다(05_audit.md 제목에는 원래 배정명이 남음). 두 감사 모두 증명 논리와 반례 0건을 확인했고 tightness_ok=false(B_v/G=1.1686 아래 유계 수렴 대 단조 비증가 판정식 불일치)와 Equal Variable 정리 관련 신규성 범위를 중대 지적으로 올렸습니다."
+          en: "Note: Auditor 2 was assigned to Codex, hit the spec call limit (run_limits: {codex: 4}; codex -> agy in state.json), and ran on Gemini while 05_audit.md retained the assigned header. Both audits confirmed proof soundness and 0 counterexamples, and raised the failed tightness check (strict non-increasing rule vs bounded convergence under B_v/G = 1.1686) plus Equal Variable theorem novelty scope as major findings.",
+          ko: "참고: 감사 2는 Codex에 배정되었으나 계획서의 호출 상한(run_limits: {codex: 4}, state.json의 codex -> agy)에 걸려 실제 실행은 Gemini가 맡았습니다(05_audit.md 제목에는 원래 배정명이 남음). 두 감사 모두 증명 논리와 반례 0건을 확인했고 정밀도 자동 검사 미통과(B_v/G=1.1686 아래 유계 수렴 대 단조 비증가 판정식 불일치)와 Equal Variable 정리 관련 신규성 범위를 중대 지적으로 올렸습니다."
         }
       },
       {

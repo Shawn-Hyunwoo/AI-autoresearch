@@ -343,7 +343,7 @@
         '<div class="thm-card">' +
           '<div class="thm-card-head">' +
             '<span class="thm-label">' + esc(ko ? "정리 1: 유한 n 정확 양측 경계" : "Theorem 1: Exact finite-n bounds") + "</span>" +
-            '<span class="audit-verdict mono av-clean">logic_sound: true</span>' +
+            '<span class="audit-verdict av-clean">' + (ko ? "증명 통과" : "Proof accepted") + "</span>" +
           "</div>" +
           '<p class="thm-setup">' +
             (ko

@@ -217,10 +217,10 @@
     const canvas = document.getElementById("wf-canvas");
     if (!canvas) return null;
 
-    let scenarioKey = "A_mc";
+    let scenarioKey = "B";
     let lang = "en";
     let stepIndex = 0;
-    let playing = !REDUCED_MOTION;
+    let playing = false;   // 읽는 도중 넘어가지 않게 재생을 눌러야 자동으로 넘긴다
     let speed = 1;
     let stepElapsed = 0;
     const BASE_DURATION = 4.6;

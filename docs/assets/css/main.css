@@ -686,6 +686,13 @@ html[data-theme="dark"] .theme-btn .icon-sun { display: block; }
   color: var(--ink);
 }
 
+.banner-note {
+  margin: 8px 0 0;
+  max-width: 60em;
+  font-size: var(--fs-14);
+  color: var(--ink-muted);
+}
+
 .theater-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
@@ -1085,6 +1092,7 @@ html[data-theme="dark"] .theme-btn .icon-sun { display: block; }
 .iso-lbl { display: block; font-size: var(--fs-13); color: var(--ink); overflow-wrap: anywhere; }
 .iso-sub { display: block; font-size: var(--fs-12); color: var(--ink-muted); margin-top: 4px; }
 .iso-arrow { font-size: var(--fs-12); color: var(--ink-muted); }
+.iso-arrow::after { content: " \2192"; }
 
 .iso-inner {
   display: flex;
@@ -1128,40 +1136,6 @@ html[data-theme="dark"] .theme-btn .icon-sun { display: block; }
 .vt-node, .lf-pill { color: var(--ink); }
 .lf-ok { color: var(--pass); }
 .vt-sep, .lf-arrow { color: var(--ink-muted); }
-
-.audit-checklist {
-  margin-top: 24px;
-}
-
-.audit-checklist summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  font-size: var(--fs-14);
-  font-weight: 500;
-  color: var(--accent);
-  list-style: none;
-}
-.audit-checklist summary::-webkit-details-marker { display: none; }
-.audit-checklist summary::before {
-  content: "+";
-  font-family: var(--font-mono);
-  width: 1ch;
-}
-.audit-checklist[open] summary::before { content: "-"; }
-
-.audit-checklist-list {
-  margin: 16px 0 0;
-  padding-left: 24px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 48px;
-  font-size: var(--fs-14);
-  line-height: 1.6;
-  color: var(--ink-secondary);
-}
-.audit-checklist-list li { word-break: keep-all; }
 
 /* ---------------- Quick start ---------------- */
 .quickstart-section {
@@ -1383,7 +1357,6 @@ html[data-theme="dark"] .theme-btn .icon-sun { display: block; }
   .hero-grid { grid-template-columns: minmax(0, 1fr); }
   .theater-grid { grid-template-columns: minmax(0, 1fr); }
   .sg-card, .qs-card { grid-template-columns: minmax(0, 1fr); }
-  .audit-checklist-list { grid-template-columns: minmax(0, 1fr); }
   .flow-fig { max-width: 640px; width: 100%; }
 }
 
@@ -1417,7 +1390,9 @@ html[data-theme="dark"] .theme-btn .icon-sun { display: block; }
   .btn-gh span { display: none; }
   .btn-gh { padding: 0 8px; }
   .scrubber-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .iso-box, .sg-diagram { max-width: 100%; min-width: 0; }
+  .sg-diagram { flex-direction: column; align-items: stretch; }
+  .iso-run { min-width: 0; }
+  .iso-arrow::after { content: " \2193"; }
   .flow-foot { padding-inline: 16px; }
   .hub-stage { height: 320px; }
   .code-snippet { padding: 40px 12px 12px; }

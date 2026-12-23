@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI-autoresearch: Multi-Vendor Autonomous Research Controller</title>
-  <meta name="description" content="Python controller coordinating Claude, Gemini (agy), and Codex across 4 research tracks with isolated clones, SHA-256 locked scoring, cross-vendor audits, and human checkpoints.">
+  <meta name="description" content="Give it one research question. Claude, Gemini, and Codex do the work and check each other, you approve the plan and the scoring, and you get a report and a git branch.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="AI-autoresearch: Multi-Vendor Autonomous Research Controller">
-  <meta property="og:description" content="Coordinate Claude, Gemini (agy), and Codex across 4 research tracks with isolated clones, SHA-256 locked evaluation, cross-vendor audits, and human checkpoints.">
+  <meta property="og:description" content="Give it one research question. Claude, Gemini, and Codex do the work and check each other, you approve the plan and the scoring, and you get a report and a git branch.">
   <meta property="og:url" content="https://shawn-hyunwoo.github.io/AI-autoresearch/">
   <meta property="og:image" content="https://shawn-hyunwoo.github.io/AI-autoresearch/workflow.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -72,10 +72,10 @@
       <div class="container hero-grid">
         <div class="hero-copy">
           <h1 class="hero-title" data-i18n="hero_title">
-            Autonomous research,<br>audited by rival models
+            Autonomous research,<br>checked by rival models
           </h1>
           <p class="hero-desc" data-i18n="hero_desc">
-            For code-backed experiments, optimization, formal bounds, and paper reproduction. A Python controller coordinates Claude, Gemini (agy), and Codex from literature search and debate to locked evaluation and cross-vendor audits, outputting one clean git branch and report.
+            Give it one research question. Claude, Gemini, and Codex split the work: one writes the code or proof, and models from other companies look for mistakes. You approve the plan and the scoring, and get back a report and a git branch with the results.
           </p>
 
           <div class="clone-bar">
@@ -97,7 +97,7 @@
             <div class="hub-node hub-llm" data-hub="llm3" style="left:84%;top:38%"><i class="hub-shape"><i class="mark mark-rival"></i></i><span class="hub-label">LLM 3</span></div>
             <div class="hub-node hub-ctrl" data-hub="ctrl" style="left:50%;top:54%"><i class="hub-shape"><i class="mark mark-ctrl"></i></i><span class="hub-label" data-i18n="hub_ctrl">Controller</span></div>
             <div class="hub-node hub-human" data-hub="human" style="left:24%;top:78%"><i class="hub-shape"></i><span class="hub-label" data-i18n="hub_human">Human</span></div>
-            <div class="hub-node hub-lock" data-hub="lock" style="left:76%;top:78%"><i class="hub-shape mono">SHA-256</i><span class="hub-label" data-i18n="hub_lock">Locked scoring</span></div>
+            <div class="hub-node hub-lock" data-hub="lock" style="left:76%;top:78%"><i class="hub-shape" data-i18n="hub_lock_shape">Locked</i><span class="hub-label" data-i18n="hub_lock">Scoring code</span></div>
           </div>
           <figcaption class="flow-foot">
             <p class="flow-caption" id="hub-caption"></p>
@@ -126,8 +126,8 @@
             <dd data-i18n="stat_gates_sub">2 to 4 per track</dd>
           </div>
           <div class="spec-item">
-            <dt data-i18n="stat_audit_label">Audit checks</dt>
-            <dd data-i18n="stat_audit_sub">9 or 10 per track</dd>
+            <dt data-i18n="stat_audit_label">What you get</dt>
+            <dd data-i18n="stat_audit_sub">Report and git branch</dd>
           </div>
         </dl>
       </div>
@@ -138,20 +138,20 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <h2 class="section-title" data-i18n="wf_title">Follow a published run from question to audited branch</h2>
+            <h2 class="section-title" data-i18n="wf_title">Follow a real run from question to report</h2>
             <p class="section-sub" data-i18n="wf_sub">
-              Assign any 1 to 3 CLIs (Claude, Gemini agy, Codex) per stage. Startup enforces cross-vendor separation on 4 core pairs (auditor, refuter, report checker, paper cross-reader; or different models in single-vendor setups). Click any node to pause and inspect.
+              Step through a real run with the arrows, or click any stage. Each stage shows what happens there and part of a file the run produced.
             </p>
           </div>
         </div>
 
         <div class="theater-toolbar">
           <div class="track-tabs" role="tablist" aria-label="Research Track">
-            <button type="button" id="tab-track-A" class="track-tab is-active" role="tab" aria-selected="true" aria-controls="wf-tabpanel" data-track="A">
+            <button type="button" id="tab-track-A" class="track-tab" role="tab" aria-selected="false" aria-controls="wf-tabpanel" data-track="A">
               <span class="tab-code mono">A</span>
               <span data-i18n="tab_a">Method and utility</span>
             </button>
-            <button type="button" id="tab-track-B" class="track-tab" role="tab" aria-selected="false" aria-controls="wf-tabpanel" data-track="B">
+            <button type="button" id="tab-track-B" class="track-tab is-active" role="tab" aria-selected="true" aria-controls="wf-tabpanel" data-track="B">
               <span class="tab-code mono">B</span>
               <span data-i18n="tab_b">Code optimization</span>
             </button>
@@ -170,9 +170,9 @@
               <button type="button" class="ctrl-btn" id="wf-prev" aria-label="Previous step">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
               </button>
-              <button type="button" class="ctrl-btn ctrl-play" id="wf-play-toggle" aria-pressed="true">
-                <span id="wf-play-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></span>
-                <span id="wf-play-label" data-i18n="ctrl_pause">Pause</span>
+              <button type="button" class="ctrl-btn ctrl-play" id="wf-play-toggle" aria-pressed="false">
+                <span id="wf-play-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg></span>
+                <span id="wf-play-label" data-i18n="ctrl_play">Play</span>
               </button>
               <button type="button" class="ctrl-btn" id="wf-next" aria-label="Next step">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
@@ -184,20 +184,21 @@
 
         <div class="scenario-banner">
           <div class="banner-top">
-            <span class="banner-tag" id="scenario-tag">Track A, general (real run)</span>
-            <div class="example-picker" id="track-a-subswitch" aria-label="Track A Runs">
+            <span class="banner-tag" id="scenario-tag">Track B (real run)</span>
+            <div class="example-picker" id="track-a-subswitch" hidden aria-label="Track A Runs">
               <span class="example-lbl" data-i18n="example_label">Run</span>
               <div class="subscenario-switch">
                 <button type="button" class="sub-btn is-active" data-scenario-a="mc" data-i18n="sc_a_mc">General (Monte Carlo)</button>
                 <button type="button" class="sub-btn" data-scenario-a="quantum" data-i18n="sc_a_quantum">Quantum (Noisy VQC)</button>
               </div>
             </div>
-            <a class="banner-run-link" id="scenario-run-link" href="demos.html#track-a-general" data-i18n="wf_open_run">Full table and audit</a>
+            <a class="banner-run-link" id="scenario-run-link" href="demos.html#track-b-spmv" data-i18n="wf_open_run">Full table and audit</a>
           </div>
           <p class="banner-question" id="scenario-question"></p>
+          <p class="banner-note" id="scenario-note" hidden></p>
         </div>
 
-        <div class="theater-grid" id="wf-tabpanel" role="tabpanel" aria-labelledby="tab-track-A">
+        <div class="theater-grid" id="wf-tabpanel" role="tabpanel" aria-labelledby="tab-track-B">
           <!-- Left: Animated Pipeline Canvas -->
           <div class="pipeline-panel">
             <div class="panel-top">
@@ -253,9 +254,9 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <h2 class="section-title" data-i18n="tracks_title">One track per run, tailored to what counts as proof</h2>
+            <h2 class="section-title" data-i18n="tracks_title">Four kinds of research, one per run</h2>
             <p class="section-sub" data-i18n="tracks_sub">
-              Each track enforces its own measurement protocol inside the controller so agents cannot cherry-pick a lucky run. Charts below visualize numbers from the 5 published runs in Real Runs.
+              Each track has its own measurement rules, so an agent cannot report only its luckiest result. The charts show 4 of the 5 published runs.
             </p>
           </div>
         </div>
@@ -267,13 +268,13 @@
               <span class="track-badge" data-i18n="badge_a">Track A</span>
             </div>
             <p class="track-card-desc" data-i18n="tc_a_desc">
-              Starts with a small diagnostic probe of baseline failures and a claim tree (utility, mechanism, boundary), then runs a two-act loop with a rival-director mid-run pivot or deepening review. Headline numbers are re-scored on an unseen holdout with paired 95% CIs and zero LLM calls.
+              Tests by experiment whether a new method really beats existing ones. Final scores come from test problems never used during the experiments.
             </p>
             <div class="mini-canvas-wrap">
               <canvas id="demo-canvas-a" aria-label="Track A real Monte Carlo normalized RMSE chart"></canvas>
             </div>
             <div class="track-card-foot">
-              <span data-i18n="tc_a_tag1">Diagnostic, 2-act pivot, paired 95% CI</span>
+              <span data-i18n="tc_a_tag1">Final test on unseen problems</span>
               <a class="link-real-cta" href="demos.html#track-a-general" data-i18n="tc_a_real">Inspect 2 real runs</a>
             </div>
           </article>
@@ -284,13 +285,13 @@
               <span class="track-badge" data-i18n="badge_b">Track B</span>
             </div>
             <p class="track-card-desc" data-i18n="tc_b_desc">
-              Alternates baseline and candidate runs across rounds to cancel timing noise, enforces an accuracy guard, accepts simpler code when speed is preserved, and confirms directly against the original code at the end.
+              Makes code faster without losing accuracy. The old and new versions are timed in turns, so changes in machine load do not favor either one.
             </p>
             <div class="mini-canvas-wrap">
               <canvas id="demo-canvas-b" aria-label="Track B real SpMV 6-round log-scale alternating chart"></canvas>
             </div>
             <div class="track-card-foot">
-              <span data-i18n="tc_b_tag1">Alternating median</span>
+              <span data-i18n="tc_b_tag1">Old and new timed in turns</span>
               <a class="link-real-cta" href="demos.html#track-b-spmv" data-i18n="tc_b_real">Inspect real run</a>
             </div>
           </article>
@@ -301,13 +302,13 @@
               <span class="track-badge" data-i18n="badge_c">Track C</span>
             </div>
             <p class="track-card-desc" data-i18n="tc_c_desc">
-              A read-only prover writes a proof while a rival-vendor refuter hunts numerical counterexamples across four required probe categories and tests bound tightness as problem size doubles.
+              Proves a theorem while a model from another company tries to break it with counterexamples, searching where theorems tend to fail, such as extreme values.
             </p>
             <div class="mini-canvas-wrap">
-              <canvas id="demo-canvas-c" aria-label="Track C real 4-category counterexample probe chart"></canvas>
+              <canvas id="demo-canvas-c" aria-label="Track C real counterexample search: inputs tested per type"></canvas>
             </div>
             <div class="track-card-foot">
-              <span data-i18n="tc_c_tag1">4-category probes</span>
+              <span data-i18n="tc_c_tag1">Counterexample search on 4 input types</span>
               <a class="link-real-cta" href="demos.html#track-c-theorem" data-i18n="tc_c_real">Inspect real run</a>
             </div>
           </article>
@@ -318,13 +319,13 @@
               <span class="track-badge" data-i18n="badge_d">Track D</span>
             </div>
             <p class="track-card-desc" data-i18n="tc_d_desc">
-              Extracts verifiable claims from your local PDF, lets you pick which claims to test, judges trend and order of magnitude across seeds, and drafts targeted questions for authors on mismatches.
+              Reruns a paper's experiments and decides claim by claim whether they reproduce. Claims that do not become questions for the authors.
             </p>
             <div class="mini-canvas-wrap">
               <canvas id="demo-canvas-d" aria-label="Track D real Hutch++ claim reproduction chart"></canvas>
             </div>
             <div class="track-card-foot">
-              <span data-i18n="tc_d_tag1">Trend and scale verdict</span>
+              <span data-i18n="tc_d_tag1">Verdict for each claim</span>
               <a class="link-real-cta" href="demos.html#track-d-repro" data-i18n="tc_d_real">Inspect real run</a>
             </div>
           </article>
@@ -337,9 +338,9 @@
       <div class="container">
         <div class="section-head">
           <div>
-            <h2 class="section-title" data-i18n="sg_title">Five controls enforced by the controller</h2>
+            <h2 class="section-title" data-i18n="sg_title">Five controls that keep results honest</h2>
             <p class="section-sub" data-i18n="sg_sub">
-              Core guardrails are enforced directly by the Python controller and filesystem rather than relying on prompts alone, backed by post-hoc audits.
+              The program enforces or checks these rules itself instead of only asking the models to follow them.
             </p>
           </div>
         </div>
@@ -357,7 +358,7 @@
                 <span class="iso-lbl mono" data-i18n="sg1_orig">Original repo (untouched)</span>
                 <span class="iso-sub mono">branch: main</span>
               </div>
-              <div class="iso-arrow mono" data-i18n="sg1_arrow">isolated clone →</div>
+              <div class="iso-arrow mono" data-i18n="sg1_arrow">isolated clone</div>
               <div class="iso-box iso-run">
                 <span class="iso-lbl mono">~/autoresearch_runs/&lt;proj&gt;/&lt;run_id&gt;/</span>
                 <div class="iso-inner">
@@ -390,9 +391,9 @@
 
           <article class="sg-card">
             <div class="sg-text">
-              <h3 data-i18n="sg3_title">Controller scoring and SHA-256 lock</h3>
+              <h3 data-i18n="sg3_title">Locked scoring code</h3>
               <p data-i18n="sg3_desc">
-                Agents write code; the controller executes and scores it. Before locking (Tracks A, B, D), a rival vendor audits the scoring code; after pilot approval, evaluation/ files are locked read-only and SHA-256 verified before every score and final report.
+                The controller, not the model, does the scoring. In Tracks A, B, and D a model from another company reviews the scoring code and you approve it. It is then locked, and the run stops if a scoring file changes.
               </p>
             </div>
             <div class="hash-box mono">
@@ -404,9 +405,9 @@
 
           <article class="sg-card">
             <div class="sg-text">
-              <h3 data-i18n="sg4_title">Cross-vendor checks and quota fallback</h3>
+              <h3 data-i18n="sg4_title">Writers do not check their own work</h3>
               <p data-i18n="sg4_desc">
-                Separates writers from checkers (auditors, refuters, report checkers, pre-lock scoring auditors, and mid-run directors) across rival vendors (or models in single-vendor setups). Two consecutive failures escalate the model with rival-model advice, and actual models, fallbacks, and checker retries are logged in state.json.
+                Audits, refutations, and report checks go to a model from another company, or to a different model if you use only one company. If a usage limit forces a switch, the replacement is recorded.
               </p>
             </div>
             <div class="vendor-triangle mono">
@@ -420,9 +421,9 @@
 
           <article class="sg-card">
             <div class="sg-text">
-              <h3 data-i18n="sg5_title">Post-loop re-check and cross-run lessons</h3>
+              <h3 data-i18n="sg5_title">One last measurement</h3>
               <p data-i18n="sg5_desc">
-                Headline numbers come from a post-loop re-measurement with zero LLM calls (including paired 95% CIs in Track A), while prompt snapshots keep resumed runs consistent. Rejection reasons, fatal audit findings, and confirmed mechanisms accumulate in lessons.md for future runs.
+                Tracks A and B are measured once more after the experiments end, with no model involved, and the report's conclusions use only those numbers. Failures and audit findings are saved for the next run.
               </p>
             </div>
             <div class="lessons-flow mono">
@@ -434,23 +435,6 @@
             </div>
           </article>
         </div>
-
-        <details class="audit-checklist" id="audit-checks">
-          <summary data-i18n="ac_summary">View audit checks (9 or 10 per track)</summary>
-          <ol class="audit-checklist-list">
-            <li data-i18n="ac_1">Hidden exponential terms, vacuous bounds, or overly narrow theorem assumptions</li>
-            <li data-i18n="ac_2">For NISQ, noise-resilience, error-mitigation, or finite-shot claims, whether noise-free or infinite-shot results collapse under noise and finite shots (ideal-regime quantum studies are checked only for hardware overclaiming)</li>
-            <li data-i18n="ac_3">Results holding only on smaller problem sizes than specified in the research spec</li>
-            <li data-i18n="ac_4">Classical preprocessing illusions, missing matched controls, or missing quantum resource logs (qubits, depth, shots)</li>
-            <li data-i18n="ac_5">Proxy metric gains without real total runtime or shot-count reduction</li>
-            <li data-i18n="ac_6">Ground-truth leaks from the external hidden/ folder, input memorization, or cross-call caching cheats</li>
-            <li data-i18n="ac_7">Unscored self-computed numbers instead of controller logs, &gt;3x SE drop on the Track A final holdout, or claiming wins when paired 95% CIs include zero</li>
-            <li data-i18n="ac_8">Novelty claims contradicting the literature survey (existing results or SoTA baselines)</li>
-            <li data-i18n="ac_9">Pre-registered rejection criteria triggered (including Track A Act 2 pivot candidates) without discarding or scoping the candidate</li>
-            <li data-i18n="ac_10">(Track D only) Loose trend/scale scoring criteria, altered paper settings, or curve-fitting to paper numbers</li>
-            <li data-i18n="ac_11">(Track A only) Whether mechanism and operating-boundary claims from the claim tree are backed by ablations and final test numbers rather than post-hoc storytelling or preliminary diagnostic numbers</li>
-          </ol>
-        </details>
       </div>
     </section>
 
@@ -539,22 +523,22 @@ python ~/autoresearch/run_research.py \
                 <tr>
                   <td data-i18n="gt_r2_when">Gate 2: Paper claim selection</td>
                   <td class="mono">D</td>
-                  <td data-i18n="gt_r2_in">Enter = reproduce all, C1,C3 = pick subset, q = stop</td>
+                  <td data-i18n="gt_r2_in">Enter = reproduce all, C1,C3 = pick some, q = stop</td>
                 </tr>
                 <tr>
                   <td data-i18n="gt_r3_when">Gate 2 / 3: Pilot scoring approval and lock</td>
                   <td class="mono">A, B, D</td>
-                  <td data-i18n="gt_r3_in">Review rival-model pre-lock audit; Enter or y = lock and continue (y required on fatal flags), text = ask or revise, q = stop</td>
+                  <td data-i18n="gt_r3_in">Enter = lock and continue (type y if a serious flaw was flagged), text = ask or request a change, q = stop</td>
                 </tr>
                 <tr>
-                  <td data-i18n="gt_r3b_when">Gate 3 (default): Track A mid-run research review</td>
+                  <td data-i18n="gt_r3b_when">Track A: mid-run review</td>
                   <td class="mono">A</td>
-                  <td data-i18n="gt_r3b_in">After Act 1 (5+ iteration budget, interactive by default): review rival Director's diagnosis and Act 2 plan (pivot or deepen); Enter or y = proceed, text = steer Act 2, done = final test now, q = stop (automatic mode skips wait)</td>
+                  <td data-i18n="gt_r3b_in">Enter = follow the proposed plan, text = change direction, done = go to the final test, q = stop</td>
                 </tr>
                 <tr>
                   <td data-i18n="gt_r4_when">Conditional: Known theorem or refuter disagreement</td>
                   <td class="mono">C</td>
-                  <td data-i18n="gt_r4_in">Enter = continue to variant or audit, q = discard</td>
+                  <td data-i18n="gt_r4_in">Enter = continue, q = stop</td>
                 </tr>
                 <tr>
                   <td data-i18n="gt_r5_when">Final gate: Branch and push approval</td>

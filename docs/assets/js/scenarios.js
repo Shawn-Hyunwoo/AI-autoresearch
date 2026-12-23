@@ -10,6 +10,10 @@ window.AR_SCENARIOS = {
       en: "At an identical evaluation budget (n_samples), across which regimes do variance-reduction methods beat plain Monte Carlo and scrambled Sobol' QMC, and where do they lose?",
       ko: "같은 함수 계산 예산에서 분산 감소 기법들은 기본 몬테카를로와 Sobol' 준몬테카를로 대비 어느 구간에서 유리하고 어느 구간에서 불리한가?"
     },
+    note: {
+      en: "This run used an earlier version. Track A now also measures where existing methods fail before proposing ideas, and pauses halfway for a review by a model from another company.",
+      ko: "이전 버전으로 돌린 실행입니다. 지금의 트랙 A는 아이디어를 내기 전에 기존 방법이 어디서 실패하는지 먼저 재고, 본 실험 중간에 다른 회사 모델의 검토를 받습니다."
+    },
     nodes: [
       { short: { en: "Plan", ko: "계획" }, sub: { en: "00_spec.md", ko: "계획서" }, gate: false, vendors: ["primary"] },
       { short: { en: "Gate 1", ko: "확인 1" }, sub: { en: "Approve", ko: "계획 승인" }, gate: true, vendors: ["human"] },
@@ -74,8 +78,8 @@ budget:
           ko: "읽기 전용으로 저장소 규칙과 환경을 점검하고 세 벤더가 분산 감소 문헌을 따로 조사했습니다. API 인용 조회 33건 중 24건이 확인되었고 9건의 조회 실패도 그대로 표에 남겼습니다."
         },
         rule: {
-          en: "Unverified citations stay visibly marked in 01_recon.md. Newer Track A runs also execute a small empirical diagnostic probe right after survey to measure baseline failure modes before ideation.",
-          ko: "확인이 실패한 인용은 01_recon.md 표에 그대로 표시합니다. 개편된 트랙 A는 조사 직후 소규모 사전 현상 진단으로 기준선 실패 원인을 먼저 실측합니다."
+          en: "Unverified citations stay visibly marked in 01_recon.md.",
+          ko: "확인이 실패한 인용은 01_recon.md 표에 그대로 표시합니다."
         },
         code: `# repo_scan (claude/sonnet/medium)
 **Evaluation contract** (all in research_runs/2026-12-01_mc_variance/00_spec.md)
@@ -88,12 +92,12 @@ budget:
         file: "02_ideation/02_selected.json",
         title: { en: "Cross-vendor 1:1 debate and selection", ko: "타사 모델 1:1 토론 및 후보 선별" },
         summary: {
-          en: "Proposers debated critics across persistent sessions. Two candidates survived (D1_B reflection orbits and D2_A cross-fitted OMP) alongside 6 baselines (BASE_1 to BASE_6); 4 candidates were dropped.",
-          ko: "제안 모델과 비평 모델이 1:1 토론을 벌여 기준선 6종(BASE_1~BASE_6)과 후보 2종(D1_B 반사 궤도, D2_A 교차 적합 OMP)을 선별했고 4건은 탈락했습니다."
+          en: "Proposers debated critics across persistent sessions. Two new methods survived, to be compared with 6 existing ones; 4 proposals were dropped.",
+          ko: "제안 모델과 비평 모델이 1:1 토론을 벌여 기존 방법 6종과 비교할 새 방법 2종을 골랐고 4건은 탈락했습니다."
         },
         rule: {
-          en: "Each shortlisted candidate carries an explicit rejection rule before any main-loop code runs. Newer Track A runs also define a claim tree (utility, mechanism, operating boundary) during selection.",
-          ko: "선별된 후보는 본 실험 전에 사전 기각 조건을 먼저 명시합니다. 개편된 트랙 A는 선별 시 주장 구조(효용, 메커니즘, 작동 경계)도 함께 확정합니다."
+          en: "Each shortlisted candidate carries an explicit rejection rule before any main-loop code runs.",
+          ko: "선별된 후보는 본 실험 전에 사전 기각 조건을 먼저 명시합니다."
         },
         code: `{
   "sota_baselines": [
@@ -150,12 +154,12 @@ budget:
         file: "04_main/results.tsv",
         title: { en: "Multi-seed main experiment loop", ko: "다중 시드 본 실험 반복" },
         summary: {
-          en: "The experimenter ran 4 iterations (3 seeds each) across 7 regimes, expanding controls to BASE_6_RQMC (iter 3) and Sobol' base-point controls D1_B_sobol vs BASE_3_sobol (iter 4). All 4 iterations passed guard.",
-          ko: "실험 모델이 7개 구간에서 4회(시드 3개)를 진행하며 3회차에 BASE_6_RQMC, 4회차에 Sobol' 표본 점 대조군(D1_B_sobol 대 BASE_3_sobol)을 추가했습니다. 4회 모두 guard를 통과했습니다."
+          en: "The experimenter ran 4 iterations (3 seeds each) across 7 regimes, adding Sobol'-sampled versions of the methods for comparison in iterations 3 and 4. All 4 iterations passed the validity checks.",
+          ko: "실험 모델이 7개 구간에서 4회(시드 3개)를 진행하며 3회차와 4회차에는 Sobol' 표본을 쓴 버전을 비교 대상으로 추가했습니다. 4회 모두 유효성 조건을 통과했습니다."
         },
         rule: {
-          en: "The controller executes and scores every seed outside the agent prompt, accumulating kept cases in comparison_all.md. Newer Track A runs (5+ iterations) split this loop into two acts with a rival Research Director mid-run review and pivot checkpoint.",
-          ko: "제어기가 모든 시드를 직접 실행하고 채점해 comparison_all.md에 누적합니다. 개편된 트랙 A(최대 반복 5회 이상)는 1막 뒤 타사 연구 디렉터의 중간 리뷰와 피벗 또는 심화 확인을 거쳐 2막을 진행합니다."
+          en: "The controller executes and scores every seed outside the agent prompt, accumulating kept cases in comparison_all.md.",
+          ko: "제어기가 모든 시드를 직접 실행하고 채점해 comparison_all.md에 누적합니다."
         },
         code: `iter	commit	status	guard_pass	primary_metric	spread
 A1:BASE_1	4c146f4f3	keep	True	0.97949587	0.01340317
@@ -168,12 +172,12 @@ A4:D1_B_sobol	3138ea94f	keep	True	0.07925993	0.00221303`
         file: "04_main/final_test.md",
         title: { en: "Unseen final holdout re-score", ko: "미사용 최종 세트 재채점" },
         summary: {
-          en: "With zero LLM calls, the controller swapped in hidden/final/inputs and re-scored all 78 cases on fresh seeds 1000..1002. BASE_6_RQMC led 6/7 regimes (BASE_3_sobol led osc_phase); both new proposals lost.",
-          ko: "AI 호출 없이 숨겨 둔 최종 입력을 바꿔 끼워 78개 케이스를 새 시드(1000..1002)로 다시 쟀습니다. BASE_6_RQMC가 6개 구간, BASE_3_sobol이 진동 구간 1위였고 새 제안 2종은 기준선에 졌습니다."
+          en: "With zero LLM calls, the controller swapped in hidden/final/inputs and re-scored all 78 cases on fresh seeds 1000..1002. Existing methods combined with Sobol' sampling came first in all 7 regimes; both new proposals lost.",
+          ko: "AI 호출 없이 숨겨 둔 최종 입력을 바꿔 끼워 78개 케이스를 새 시드(1000..1002)로 다시 쟀습니다. 7개 구간 모두 Sobol' 표본을 쓴 기존 방법이 1위였고 새 제안 2종은 졌습니다."
         },
         rule: {
-          en: "Headline numbers in 06_report.md come only from final_test.md, never from validation-set runs. Newer Track A runs also append paired 95% Student-t CIs against the best baseline per regime.",
-          ko: "보고서 결론 수치는 검증 점수가 아니라 final_test.md 값만 사용합니다. 개편된 트랙 A는 구간별 최고 기준선 대비 짝지은 95% Student-t 신뢰구간 표도 자동 계산합니다."
+          en: "Headline numbers in 06_report.md come only from final_test.md, never from validation-set runs.",
+          ko: "보고서 결론 수치는 검증 점수가 아니라 final_test.md 값만 사용합니다."
         },
         code: `| Case | Val Mean | Final Mean | Final SE | Guard | Attempt |
 | BASE_1 | 0.9795 | 0.9768 | 0.0253 | True | A1 |
@@ -229,6 +233,10 @@ A4:D1_B_sobol	3138ea94f	keep	True	0.07925993	0.00221303`
     question: {
       en: "Under finite shots (256, 1024) and depolarizing noise (p=0.01), do variational quantum classifiers beat tuned classical kernel and Fourier surrogates?",
       ko: "유한 샷(256, 1024)과 탈분극 노이즈(p=0.01) 환경에서 변분 양자 분류기가 잘 튜닝된 고전 커널과 푸리에 대리 모델을 앞서는가?"
+    },
+    note: {
+      en: "This run used an earlier version. Track A now also measures where existing methods fail before proposing ideas, and pauses halfway for a review by a model from another company.",
+      ko: "이전 버전으로 돌린 실행입니다. 지금의 트랙 A는 아이디어를 내기 전에 기존 방법이 어디서 실패하는지 먼저 재고, 본 실험 중간에 다른 회사 모델의 검토를 받습니다."
     },
     nodes: [
       { short: { en: "Plan", ko: "계획" }, sub: { en: "00_spec.md", ko: "계획서" }, gate: false, vendors: ["primary"] },
@@ -306,8 +314,8 @@ budget:
         file: "02_ideation/02_selected.json",
         title: { en: "Debate and candidate selection", ko: "1:1 비평 토론 및 후보 선별" },
         summary: {
-          en: "Selected 3 candidates (D1_A Bell readout, D2_A classical group-sparse Fourier surrogate, D2_C parity-correlator classifier) against 8 baselines (BASE_1 to BASE_8); 3 proposals were dropped.",
-          ko: "기준선 8종(BASE_1~BASE_8)에 맞설 후보 3종(D1_A Bell 측정, D2_A 고전 군-희소 푸리에, D2_C 패리티 상관 양자 분류기)을 선별했고 3종은 탈락했습니다."
+          en: "Selected 3 candidates (two quantum classifiers and one classical Fourier model) to compare with 8 existing methods; 3 proposals were dropped.",
+          ko: "기존 방법 8종과 비교할 후보 3종(양자 분류기 2종, 고전 푸리에 모델 1종)을 골랐고 3종은 탈락했습니다."
         },
         rule: {
           en: "Matched classical controls are planned up front to test whether quantum circuits add real accuracy.",
@@ -364,12 +372,12 @@ budget:
         file: "04_main/final_test.md",
         title: { en: "Main loop and ablation expansion", ko: "본 실험 및 대조군 확장" },
         summary: {
-          en: "Across 4 iterations, the experimenter tested all candidates plus ablations (adding D2_C_all in iter 2 and D2_C_twin in iter 3). On 6-qubit validation, classical D2_A reached 0.990 vs D1_A 0.713 and D1_A_twin 0.743.",
-          ko: "4회차에 걸쳐 후보와 대조군(2회차 D2_C_all, 3회차 D2_C_twin)을 검증했습니다. 6큐빗 검증에서 고전 D2_A가 0.990으로 D1_A(0.713)와 D1_A_twin(0.743)을 크게 앞섰습니다."
+          en: "Across 4 iterations, the experimenter tested all candidates plus matched controls. On 6-qubit validation, the classical Fourier model reached 0.990 against 0.713 for the Bell-measurement quantum classifier.",
+          ko: "4회차에 걸쳐 후보와 대조군을 검증했습니다. 6큐빗 검증에서 고전 푸리에 모델이 0.990으로 Bell 측정 양자 분류기(0.713)를 크게 앞섰습니다."
         },
         rule: {
-          en: "Noisy diagnostic cases are scored and logged without blocking keep decisions. Newer Track A versions apply finite-shot and noise checks conditionally when the research claim targets NISQ or error mitigation, rather than forcing them on ideal-regime studies.",
-          ko: "노이즈 진단 케이스는 채점해 표에 남기되 채택 조건에서는 제외합니다. 개편된 트랙 A는 NISQ나 오류 완화를 주장하는 연구에 조건부로 노이즈 검증을 적용합니다."
+          en: "Noisy diagnostic cases are scored and logged without blocking keep decisions.",
+          ko: "노이즈 진단 케이스는 채점해 표에 남기되 채택 조건에서는 제외합니다."
         },
         code: `// 6-qubit validation means from 04_main/final_test.md (Val Mean column):
 | D2_A@n6      | Val 0.990 | Attempt A1 |
@@ -382,8 +390,8 @@ budget:
         file: "04_main/final_test.md",
         title: { en: "Unseen final holdout test", ko: "미사용 최종 평가" },
         summary: {
-          en: "Controller re-scored every kept case on unseen final test sets (seeds 1000..1002). At n=6 (200 train, 1024 shots), classical D2_A scored 0.970, beating every tested quantum model.",
-          ko: "미사용 최종 세트(시드 1000..1002)로 다시 잰 결과 6큐빗(학습 200, 1024샷)에서 고전 D2_A가 0.970으로 시험한 모든 양자 모델을 앞섰습니다."
+          en: "Controller re-scored every kept case on unseen final test sets (seeds 1000..1002). At n=6 (200 train, 1024 shots), the classical Fourier model scored 0.970, beating every tested quantum model.",
+          ko: "미사용 최종 세트(시드 1000..1002)로 다시 잰 결과 6큐빗(학습 200, 1024샷)에서 고전 푸리에 모델이 0.970으로 시험한 모든 양자 모델을 앞섰습니다."
         },
         rule: {
           en: "Negative quantum results are reported directly from controller-scored holdout tables.",
@@ -401,12 +409,12 @@ budget:
         file: "05_audit/fatal.json",
         title: { en: "Rival audit catches 3 fatal flaws", ko: "타사 감사 치명 결함 3건 적발" },
         summary: {
-          en: "Gemini caught duplicate Pauli bases wasting 33% to 73% of shots in D1_A_local; Codex caught a mislabeled upper bound and generator-pairing prior in D2_C. The writer accepted all 3 and retracted both quantum claims; checker applied 1 fix.",
-          ko: "Gemini가 D1_A_local의 중복 측정 샷 낭비(33~73%)를, Codex가 상한선 오표기와 D2_C 짝 사전정보를 지적했습니다. 작성 모델이 3건 모두 인정해 주장을 철회했고 검토 모델이 1건을 교정했습니다."
+          en: "Gemini caught duplicate Pauli bases wasting 33% to 73% of shots in one control; Codex caught a mislabeled upper bound and a quantum model that had been given the data generator's own structure. The writer accepted all 3 and retracted both quantum claims; checker applied 1 fix.",
+          ko: "Gemini는 한 대조군이 중복 측정으로 샷을 33~73% 낭비한 것을, Codex는 상한선 오표기와 양자 모델에 데이터 생성 구조를 미리 알려 준 문제를 지적했습니다. 작성 모델이 3건 모두 인정해 주장을 철회했고 검토 모델이 1건을 교정했습니다."
         },
         rule: {
-          en: "Accepted fatal findings force the final report's conclusion to be rewritten accordingly. Newer Track A audits also verify that mechanism and operating-boundary claims from the claim tree are backed by ablations and final test numbers.",
-          ko: "감사 치명 지적을 인정하면 최종 보고서 결론을 그에 맞춰 수정해야 합니다. 개편된 트랙 A 감사에는 주장 구조에 적은 메커니즘과 작동 경계 해석이 소거 실험과 최종 시험 수치로 뒷받침되는지 점검하는 항목이 추가됩니다."
+          en: "Accepted fatal findings force the final report's conclusion to be rewritten accordingly.",
+          ko: "감사 치명 지적을 인정하면 최종 보고서 결론을 그에 맞춰 수정해야 합니다."
         },
         code: `"items": [
   { "who": "auditor_01 (agy/neon)", "verdict": "인정",
@@ -439,8 +447,8 @@ budget:
     track: "B",
     tag: { en: "Track B, optimization (real run)", ko: "트랙 B / 최적화 (실제 실행)" },
     question: {
-      en: "Can we reduce median runtime of diffuse() on CSR matrices (n=20,000, avg_degree=12, 10 steps) while keeping max_abs_err <= 1e-12 vs the original float64 reference?",
-      ko: "중대규모 CSR 행렬(n=20,000, 평균 차수 12, 10스텝)의 diffuse() 실행 시간을 줄이면서 기존 float64 기준 대비 최대 오차 1e-12 이하를 유지할 수 있는가?"
+      en: "How much faster can this matrix computation run while its results stay within 1e-12 of the original?",
+      ko: "행렬 계산 코드의 결과 오차를 1e-12 이하로 지키면서 실행 시간을 얼마나 줄일 수 있는가?"
     },
     nodes: [
       { short: { en: "Plan", ko: "계획" }, sub: { en: "00_spec.md", ko: "계획서" }, gate: false, vendors: ["primary"] },
@@ -460,8 +468,8 @@ budget:
         file: "00_spec.md",
         title: { en: "Draft optimization contract", ko: "최적화 계획서 작성" },
         summary: {
-          en: "Fixes the accuracy guard (max_abs_err <= 1e-12, no NaN/Inf, tests/test_spmv.py pass), metric (median ms), min improvement (2.0%), 3 alternating bench rounds, and max 4 iterations.",
-          ko: "정확도 통과 조건(max_abs_err <= 1e-12, 테스트 통과), 중앙값 시간(ms), 최소 개선폭 2.0%, 교대 측정 3회, 최대 반복 4회를 정합니다."
+          en: "Sets the accuracy limit (results within 1e-12 of the original, tests passing), what to measure (median run time), and the budget: up to 4 attempts, each timed in 3 rounds.",
+          ko: "지켜야 할 정확도(원래 결과와 오차 1e-12 이하, 테스트 통과), 잴 값(실행 시간의 중앙값), 시도 횟수(최대 4회, 매번 3라운드 측정)를 정합니다."
         },
         rule: {
           en: "Keeping float64 precision and banning result caching are locked into the contract from the start.",
@@ -514,8 +522,8 @@ budget: { max_iterations: 4, run_limits: {codex: 3}, bench_rounds: 3 }`
         file: "02_ideation/02_selected.json",
         title: { en: "Debate and ordered candidate queue", ko: "비평 토론 및 순위별 후보 배정" },
         summary: {
-          en: "Three candidates survived debate (D2_A zero-copy CSR kernel, D2_B NNZ-balanced multithreaded slicing, D1_C unscaled fused update); 3 flawed ideas were rejected.",
-          ko: "토론을 거쳐 후보 3건(D2_A 무복사 CSR 커널, D2_B NNZ 균형 병렬 분할, D1_C 비스케일 갱신 합치기)이 순위대로 뽑혔고 3건은 기각되었습니다."
+          en: "Three candidates survived debate (a sparse kernel without copying, multithreading with balanced work, and a merged update step); 3 flawed ideas were rejected.",
+          ko: "토론을 거쳐 후보 3건(복사 없는 희소 행렬 커널, 일을 고르게 나눈 멀티스레드, 갱신 단계 합치기)이 순위대로 뽑혔고 3건은 기각되었습니다."
         },
         rule: {
           en: "Track B tries ranked candidates one per iteration before letting the worker explore further.",
@@ -737,8 +745,8 @@ stages:
         file: "02_ideation/02_selected.json",
         title: { en: "Debate and theorem direction selection", ko: "증명 방향 토론 및 3건 선별" },
         summary: {
-          en: "Selected 3 ranked theorem candidates (D2_A exact finite-n two-sided quantization bounds, D2_C rank-r outlier Hermite dual, D2_B antipodal symmetry bound) against 5 known bounds; 4 candidates were dropped.",
-          ko: "기존 상계 5종을 기준으로 후보 3건(D2_A 유한 n 정밀 양자화 양측 경계, D2_C 랭크-r 이상치 분리, D2_B 대척 대칭 정교화)을 선별했고 4건은 탈락했습니다."
+          en: "Selected 3 ranked theorem candidates (an exact two-sided bound for finite size, plus two refinements) against 5 known bounds; 4 candidates were dropped.",
+          ko: "기존 상계 5종을 기준으로 후보 3건(유한한 크기에서 정확한 양쪽 경계 하나와 정교화 두 가지)을 선별했고 4건은 탈락했습니다."
         },
         rule: {
           en: "Debating proof strategies before writing formulas avoids known dead ends and duplicate claims.",

@@ -80,15 +80,15 @@
   function renderTrackA(ctx, w, h, prog) {
     const isKo = currentLang === "ko";
     const bars = [
-      { label: isKo ? "단순 MC" : "Plain MC",             val: 0.977,  color: FAINT },
-      { label: "Sobol + OLS",                              val: 0.0075, color: PASS },
-      { label: isKo ? "반사 궤도 (제안 1)" : "Reflection orbit", val: 0.111,  color: MUTED },
-      { label: isKo ? "교차 적합 OMP" : "Cross-fit OMP",     val: 0.0549, color: MUTED }
+      { label: isKo ? "단순 몬테카를로" : "Plain Monte Carlo",             val: 0.977,  color: FAINT },
+      { label: isKo ? "기존 방법 최고" : "Best existing",                              val: 0.0075, color: PASS },
+      { label: isKo ? "새 제안 1" : "New proposal 1", val: 0.111,  color: MUTED },
+      { label: isKo ? "새 제안 2" : "New proposal 2",     val: 0.0549, color: MUTED }
     ];
 
     drawHead(ctx, isKo
-      ? "실제 실행 (몬테카를로): 최종 미사용 main RMSE, 낮을수록 우수 (로그축)"
-      : "Real run (Monte Carlo): unseen main RMSE, lower is better (log scale)",
+      ? "실제 실행: 처음 보는 문제의 오차, 낮을수록 좋음 (로그 눈금)"
+      : "Real run: error on unseen problems, lower is better (log scale)",
       16, 26, w - 32);
 
     const baseX = w < 380 ? 112 : 132;
@@ -179,82 +179,60 @@
     }
   }
 
-  /* Track C: Real logdet_gap_bound 4-category probes (final Round 2: 266 probes, 0 counterexamples; R1 caught 2 flaws) */
+  /* Track C: Real logdet_gap_bound probes per input type (final round: 266 probes, 0 counterexamples) */
   function renderTrackC(ctx, w, h, prog) {
     const isKo = currentLang === "ko";
-
-    drawHead(ctx, isKo
-      ? "실제 2차 최종: 266건 반례 0건, logic_sound=true (1차 2건 보완)"
-      : "Final round: 266 probes, 0 counterexamples, logic sound (2 R1 flaws fixed)",
-      16, 26, w - 32);
-
-    const boxX = 16, boxY = 40, boxW = w - 32, boxH = h - 56;
-    const midX = boxX + boxW / 2;
-    const midY = boxY + boxH / 2;
-
-    ctx.strokeStyle = LINE;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
-    ctx.beginPath();
-    ctx.moveTo(midX, boxY); ctx.lineTo(midX, boxY + boxH);
-    ctx.moveTo(boxX, midY); ctx.lineTo(boxX + boxW, midY);
-    ctx.stroke();
-
-    const cnt = [42, 119, 42, 63];
-    const quads = [
-      { name: (isKo ? "극단값" : "extreme") + " (" + cnt[0] + ")",    ox: boxX, oy: boxY },
-      { name: (isKo ? "특이점" : "singular") + " (" + cnt[1] + ")",   ox: midX, oy: boxY },
-      { name: (isKo ? "등호 조건" : "equality") + " (" + cnt[2] + ")", ox: boxX, oy: midY },
-      { name: (isKo ? "일반 사례" : "typical") + " (" + cnt[3] + ")",  ox: midX, oy: midY }
+    const bars = [
+      { label: isKo ? "극단값" : "Extreme values",     n: 42 },
+      { label: isKo ? "특이점" : "Singular points",    n: 119 },
+      { label: isKo ? "등호 근처" : "Near equality",   n: 42 },
+      { label: isKo ? "평범한 값" : "Typical values",  n: 63 }
     ];
 
-    const dotsPerQuad = Math.max(2, Math.round(prog * 10));
-    quads.forEach(function (q, qi) {
-      ctx.font = "400 12px " + SANS;
+    drawHead(ctx, isKo
+      ? "실제 실행: 입력 266개를 시험해 반례 0건"
+      : "Real run: 266 inputs tested, 0 counterexamples",
+      16, 26, w - 32);
+
+    const baseX = w < 380 ? 112 : 132;
+    const maxW = Math.max(76, w - baseX - 60);
+    bars.forEach(function (b, i) {
+      const y = 48 + i * 40;
       ctx.fillStyle = MUTED;
+      ctx.font = "400 12px " + SANS;
+      ctx.textAlign = "right";
+      ctx.fillText(b.label, baseX - 12, y + 14, baseX - 20);
+
+      ctx.fillStyle = TRACK;
+      ctx.fillRect(baseX, y, maxW, 20);
+      ctx.fillStyle = PASS;
+      ctx.fillRect(baseX, y, maxW * (b.n / 119) * easeOut(prog), 20);
+
+      ctx.fillStyle = INK;
+      ctx.font = "400 12px " + MONO;
       ctx.textAlign = "left";
-      ctx.fillText(q.name, q.ox + 12, q.oy + 20, boxW / 2 - 20);
-
-      for (let d = 0; d < dotsPerQuad; d++) {
-        const rx = ((Math.sin((qi + 1) * 31.7 + d * 12.3) + 1) * 0.5);
-        const ry = ((Math.cos((qi + 2) * 19.1 + d * 7.9) + 1) * 0.5);
-        const px = q.ox + 16 + rx * (boxW / 2 - 32);
-        const py = q.oy + 32 + ry * (boxH / 2 - 44);
-
-        ctx.beginPath();
-        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = PASS;
-        ctx.fill();
-      }
+      ctx.fillText(String(b.n), baseX + maxW + 8, y + 14, 48);
     });
   }
 
-  /* Track D: Real hutchpp_repro C1..C8 verdicts (all 5 summary rows shown cleanly) */
+  /* Track D: Real hutchpp_repro C1..C8 verdicts */
   function renderTrackD(ctx, w, h, prog) {
     const isKo = currentLang === "ko";
-    const activeRows = Math.max(1, Math.round(prog * 5));
-
     drawHead(ctx,
-      isKo ? "실제 실행 (Hutch++ C1~C8): 7/8 재현, C5 저자 질문" : "Real run (Hutch++ C1-C8): 7/8 reproduced, C5 ask authors",
+      isKo ? "실제 실행 (Hutch++ 논문): 주장 8개 중 7개 재현" : "Real run (Hutch++ paper): 7 of 8 claims reproduced",
       16, 26, w - 32);
 
     const rows = [
-      { id: "C1",    loc: "exact",  trend: "OK", scale: "OK", en: "Reproduced",           ko: "재현됨",          color: PASS },
-      { id: "C3,C7", loc: "200 tr", trend: "OK", scale: "OK", en: "Reproduced",           ko: "재현됨",          color: PASS },
-      { id: "C2,C6", loc: "30 tr",  trend: "OK", scale: "OK", en: "Reproduced (reduced)", ko: "재현 (30회 축소)", color: MUTED },
-      { id: "C4,C8", loc: "Audit",  trend: "!",  scale: "OK", en: "2 fatal scoped",       ko: "감사 2건 범위축소", color: WARN },
-      { id: "C5",    loc: "c=0.5",  trend: "NO", scale: "OK", en: "Ask authors",          ko: "미재현 (저자질문)", color: FAIL }
+      { id: "C1, C3, C7", en: "Reproduced",                             ko: "재현됨",                         color: PASS },
+      { id: "C2, C6",     en: "Reproduced with fewer trials",           ko: "반복 횟수를 줄여 재현됨",        color: PASS },
+      { id: "C4, C8",     en: "Reproduced, scope narrowed by audit",    ko: "재현됨, 감사 뒤 결론 범위 축소", color: WARN },
+      { id: "C5",         en: "Not reproduced, question for authors",   ko: "재현 안 됨, 저자에게 질문",      color: FAIL }
     ];
-
-    const colLoc = 72;
-    const colT = Math.max(128, Math.round(w * 0.34));
-    const colS = Math.max(180, Math.round(w * 0.47));
-    const verdictMaxW = Math.max(88, w - colS - 64);
+    const activeRows = Math.max(1, Math.round(prog * rows.length));
 
     rows.forEach(function (r, i) {
-      const y = 44 + i * 32;
+      const y = 44 + i * 40;
       const done = i < activeRows;
-
       ctx.strokeStyle = LINE;
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(16, y + 0.5); ctx.lineTo(w - 16, y + 0.5); ctx.stroke();
@@ -262,28 +240,11 @@
       ctx.font = "500 12px " + MONO;
       ctx.fillStyle = done ? INK : FAINT;
       ctx.textAlign = "left";
-      ctx.fillText(r.id, 16, y + 21, colLoc - 20);
-
-      ctx.font = "400 12px " + MONO;
-      ctx.fillStyle = done ? MUTED : FAINT;
-      ctx.fillText(r.loc, colLoc, y + 21, colT - colLoc - 4);
-
+      ctx.fillText(r.id, 16, y + 25, 84);
       if (done) {
-        const tLabel = isKo
-          ? (r.trend === "OK" ? "경향:O" : (r.trend === "NO" ? "경향:X" : "중간:!"))
-          : ("T:" + r.trend);
-        const sLabel = isKo ? "규모:O" : ("S:" + r.scale);
-
-        ctx.fillStyle = r.trend === "OK" ? MUTED : (r.trend === "NO" ? FAIL : WARN);
-        ctx.fillText(tLabel, colT, y + 21, colS - colT - 4);
-
-        ctx.fillStyle = MUTED;
-        ctx.fillText(sLabel, colS, y + 21, 52);
-
-        ctx.textAlign = "right";
-        ctx.fillStyle = r.color;
         ctx.font = "500 12px " + SANS;
-        ctx.fillText(isKo ? r.ko : r.en, w - 16, y + 21, verdictMaxW);
+        ctx.fillStyle = r.color;
+        ctx.fillText(isKo ? r.ko : r.en, 112, y + 25, w - 128);
       }
     });
   }
