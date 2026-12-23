@@ -9,6 +9,7 @@
    - `python metrics.py <result_dir> [regime]`(생략 시 `main`). `result_dir`과 `AR_HIDDEN_DIR` 기준만 읽어 채점한다(학습/알고리즘 실행 금지).
    - stdout 마지막 줄 JSON: `{"guard_pass": true, "guard_reason": "...", "primary_metric": 0.0, "direction": "higher_is_better|lower_is_better", "wall_time_sec": null, "secondary_metrics": {}}`
    - `primary_metric`은 반드시 경우별 절대 점수(정확도, F1, 오차, 시간 등)로 계산하고, 기준선 대비 차이나 보조 지표는 `secondary_metrics`에 넣는다.
+   - 평가 대상(문제)이 둘 이상이면 같은 JSON에 `"items": {"<평가 대상 id>": 점수}`를 넣는다. 문제마다 하나인 절대 점수이고 방향은 `primary_metric`과 같다. 평균이 `primary_metric`이 되는 값을 쓰고, RMSE처럼 평균으로 나뉘지 않는 지표면 문제별 제곱오차처럼 같은 순서를 주는 값을 쓴다. 제어기는 최종 시험에서 이 값으로 문제가 바뀔 때의 변동까지 넣은 신뢰구간을 계산한다. 시드마다 id 목록이 같아야 한다.
    - 결과에 평가 대상 id를 함께 쓰게 하고, 정답 id와 다르면 `guard_pass: false`로 처리한다.
 3. `{{eval_dir}}/test_gate.py`
    - `AR_HIDDEN_DIR`을 읽어 (a) 작은 정답 통과, (b) 불량 결과 기각, (c) SoTA 기준선 하나 재현을 검사한다(모두 통과 시 exit 0, 하나라도 실패 시 exit 1).

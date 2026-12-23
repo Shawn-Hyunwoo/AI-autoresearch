@@ -320,31 +320,26 @@ def ask(prompt, allowed=None):
         STATE["wait_sec"] = STATE.get("wait_sec", 0) + time.time() - t0   # 사람을 기다린 시간은 단계별 시간에서 뺀다
 
 
-def _kill_proc(p, grp):
-    try:
-        os.killpg(p.pid, signal.SIGKILL) if grp else p.kill()
-    except ProcessLookupError:
-        pass
-
-
 def sh(cmd, cwd=REPO, check=True, env=None, timeout=None):
     if timeout is None:
         r = subprocess.run(cmd, cwd=cwd, env=env or ENV, capture_output=True, text=True, shell=isinstance(cmd, str),
                            stdin=subprocess.DEVNULL)    # 확인 단계 입력(tmux)을 자식 프로세스가 가져가지 않게
     else:
-        p = subprocess.Popen(cmd, cwd=cwd, env=env or ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             shell=isinstance(cmd, str), stdin=subprocess.DEVNULL, start_new_session=True)
+        p = llm.popen(cmd, cwd=cwd, env=env or ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                      shell=isinstance(cmd, str), stdin=subprocess.DEVNULL)
         try:
             out, err = p.communicate(timeout=timeout)
             r = subprocess.CompletedProcess(cmd, p.returncode, out, err)
         except subprocess.TimeoutExpired:
-            _kill_proc(p, True)
+            llm._killpg(p.pid)
             out, err = p.communicate()
             r = subprocess.CompletedProcess(cmd, 124, out, f"{err}\n[Terminated: exceeded {timeout}s timeout]")
         except BaseException:
-            _kill_proc(p, True)
+            llm._killpg(p.pid)
             p.wait()
             raise
+        finally:
+            llm.finished(p)
     if check and r.returncode:
         raise RuntimeError(f"Command failed rc={r.returncode}: {cmd}\n{r.stderr[-2000:]}")
     return r
@@ -422,7 +417,7 @@ def agent(key, default, body, out_file, mode, human=False, env=None, session=Non
                     session=session, meta=meta, timeout_s=timeout_s)
 
 
-SELECT_SCHEMA = ('```json\n{"sota_baselines": [{"id": "plain_mc", "name": "...", "kind": "classical|quantum", "source": "..."}],\n'
+SELECT_SCHEMA = ('```json\n{"sota_baselines": [{"id": "plain_mc", "name": "...", "kind": "classical|quantum", "source": "...", "reference": false}],\n'
                  ' "claim_tree": {"utility": "...", "mechanism": "...", "boundary": "..."},\n'
                  ' "selected_candidates": [{"id": "group_sparse_fourier", "title": "...", "target_claim": "(트랙 A만)", "mechanism": "...", '
                  '"quantum_rationale": "(양자 후보만)", "pilot_setup": "...", "kill_if": "...", "rank_reason": "..."}],\n'
@@ -683,20 +678,21 @@ def repair(work, cmd, log, n, env=None):
 
 
 def run_script(script, res, env):
-    # 실험 스크립트 한 번. 시간 상한이 있으면 새 프로세스 그룹으로 띄우고, 넘기면 스크립트가 띄운 프로세스까지 끝낸다
-    grp = bool(RUN_TIMEOUT)
-    p = subprocess.Popen(["bash", str(script), str(res)], cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=grp)
+    # 실험 스크립트 한 번. 새 프로세스 그룹으로 띄우고, 시간 상한을 넘기거나 제어기가 멈추면 스크립트가 띄운 프로세스까지 끝낸다
+    p = llm.popen(["bash", str(script), str(res)], cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
-        out = p.communicate(timeout=RUN_TIMEOUT * 60 if grp else None)[0]
+        out = p.communicate(timeout=RUN_TIMEOUT * 60 if RUN_TIMEOUT else None)[0]
         return p.returncode, out
     except subprocess.TimeoutExpired:
-        _kill_proc(p, grp)
+        llm._killpg(p.pid)
         return 124, p.communicate()[0] + f"\n[Terminated: exceeded {RUN_TIMEOUT}m run timeout]"
-    except BaseException:                       # Ctrl-C 등으로 제어기가 멈추면 실험도 함께 끝낸다
-        _kill_proc(p, grp)
+    except BaseException:
+        llm._killpg(p.pid)
         p.wait()
         raise
+    finally:
+        llm.finished(p)
 
 
 def run_once(script, res, seed=0, extra=None):
@@ -749,9 +745,10 @@ def run_case(work, script, seed=0, by_case=False, done=None, extra=None):
         repair(work, f"AR_SEED={seed} bash {script} {res}", log, attempt + 1)
     if by_case:
         verify_locks()                                   # 시드당 한 번만 잠금 해시 확인 (경우별 중복 해싱 제거)
+        want = {str(c["id"]) for c in claims()} if "D" in TRACKS else None   # 트랙 D는 고른 주장의 폴더만 (cache/ 등은 뺀다)
         cases = {c.name: score(c, wall, c.name if "D" in TRACKS else c.name.split("@", 1)[1] if "@" in c.name else None,
                                verify=False)
-                 for c in sorted(p for p in res.iterdir() if p.is_dir())}
+                 for c in sorted(p for p in res.iterdir() if p.is_dir() and (want is None or p.name in want))}
         s = {"status": "ok", "wall_time_sec": wall, "cases": cases or {"(no case dir)": {
             "guard_pass": False, "primary_metric": None, "guard_reason": "No per-case subdirectories found under result/"}}}
     else:
@@ -820,6 +817,11 @@ def _case_label(k, desc, limit=40):
     return d[:limit].replace("|", "/") or "-"
 
 
+def _ok_seeds(v, k):
+    # 트랙 D 판정 칸: 모든 시드에서 맞았는지와 맞은 시드 수
+    return f"{(v or {}).get(k)}" + (f" ({v[f'{k}_seeds']})" if v and v.get(f"{k}_seeds") else "")
+
+
 def case_table(cases):
     # 경우별 비교표 (마크다운). 누적표에는 그 값을 낸 시도 번호가 붙는다
     desc = _case_descriptions()
@@ -831,7 +833,7 @@ def case_table(cases):
                 f"|---|---|---|---|---|{sd}---|---|---|---|---|\n"
                 + "".join(f"| {k} | {_case_label(k, desc)} | {v.get('paper_value')} | {v['primary_metric']} | {v['spread']} |"
                           + (f" {_fmt_secondary(v.get('secondary_metrics'))} |" if has_sec else "")
-                          + f" {v['n_seeds']} | {v.get('trend_ok')} | {v.get('scale_ok')} | {v['guard_pass']} | {v.get('attempt', '')} |\n"
+                          + f" {v['n_seeds']} | {_ok_seeds(v, 'trend_ok')} | {_ok_seeds(v, 'scale_ok')} | {v['guard_pass']} | {v.get('attempt', '')} |\n"
                           for k, v in sorted(cases.items())))
     return (f"| Case | Description | {CONTRACT.get('metric', 'metric')} Mean | SE |{sh} Seeds | Guard | Attempt |\n"
             f"|---|---|---|---|{sd}---|---|---|\n"
@@ -861,6 +863,8 @@ def summarize(per):
                        "guard_reason": next((r.get("guard_reason", "") for r in runs if not r.get("guard_pass")), ""),
                        **({"secondary_metrics": sec} if sec else {}),
                        **{k: all(r.get(k) for r in runs) for k in ("trend_ok", "scale_ok") if any(k in r for r in runs)},
+                       **{f"{k}_seeds": f"{sum(bool(r.get(k)) for r in runs)}/{len(runs)}"
+                          for k in ("trend_ok", "scale_ok") if any(k in r for r in runs)},
                        **({"paper_value": next(r["paper_value"] for r in runs if "paper_value" in r)}
                           if any("paper_value" in r for r in runs) else {})}   # 트랙 D: 모든 시드에서 경향·크기 수준이 맞아야 참
     return cases
@@ -993,8 +997,8 @@ def attempt_a(work):
     gate = {k: v for k, v in cases.items() if not k.split("@")[0].endswith("_noisy")}   # 노이즈 확인 경우는 기록용
     if not cases:
         gp, reason = False, "No scored cases"
-    elif gate:
-        gp = all(v["guard_pass"] for v in gate.values())
+    elif gate:                                   # 트랙 D는 주장끼리 독립이라 하나라도 통과하면 통과한 주장만 채택한다
+        gp = (any if "D" in TRACKS else all)(v["guard_pass"] for v in gate.values())
         reason = next((f"{c}: {v['guard_reason']}" for c, v in gate.items() if not v["guard_pass"]), "")
     else:                                        # _noisy만 있는 회차는 유효한 지표가 나와야 기록용으로 채택한다
         gp = all(v["primary_metric"] is not None for v in cases.values())
@@ -1024,8 +1028,9 @@ def bench_pair(work, commits, rounds):
     return runs
 
 
-# ponytail: 고정값. HiPauli·HiPatch 기록에서 같은 커밋끼리 비교했을 때 한 경우의 잡음이 최대 7.4%였다. 프로젝트마다 달라지면 계획서 항목으로 뺀다
-CASE_GAIN_PCT, CASE_LOSS_PCT = 10.0, 2.0
+# ponytail: 고정값. 같은 커밋끼리 3라운드씩 비교하면 한 경우의 잡음이 보통 8%, 드물게 14%까지 나왔다(5라운드면 훨씬 작다).
+# 프로젝트마다 달라지면 계획서 항목으로 뺀다
+CASE_GAIN_PCT, CASE_LOSS_PCT = 10.0, 5.0
 
 
 def attempt_b(work):
@@ -1062,12 +1067,13 @@ def attempt_b(work):
     if len(gain) != len(keys):                          # 비교할 수 없는 경우(기준값 0 등)가 있으면 경우별 판정을 하지 않는다
         gain = {}
     # 한 경우라도 중앙값이 CASE_GAIN_PCT 이상 좋아지고 모든 라운드 값이 더 좋으며, 중앙값이 CASE_LOSS_PCT 이상 나빠지고
-    # 모든 라운드 값이 더 나쁜 경우가 없으면 채택 후보
+    # 모든 라운드 값이 더 나쁜 경우가 없고, 전체 지표도 나빠지지 않았으면 채택 후보
     won = [k for k, v in gain.items() if v["gain_pct"] >= CASE_GAIN_PCT and v["all_better"]]
     lost = [k for k, v in gain.items() if v["gain_pct"] <= -CASE_LOSS_PCT and v["all_worse"]]
+    delta = pct(cm, bm) if best_ok else None
     out = {"status": "ok", "guard_pass": cand_ok and best_ok, "case_gain": gain,
-           "case_win": max(won, key=lambda k: gain[k]["gain_pct"]) if won and not lost else None,
-           "primary_metric": cm, "best_median": bm, "delta_pct": pct(cm, bm) if best_ok else None, "net_lines": net,
+           "case_win": max(won, key=lambda k: gain[k]["gain_pct"]) if won and not lost and (delta or 0) >= 0 else None,
+           "primary_metric": cm, "best_median": bm, "delta_pct": delta, "net_lines": net,
            "spread": (max(cv) - min(cv)) / 2 if cv else None,
            "wall_time_sec": statistics.median(nums(runs["cand"], "wall_time_sec") or [0]),
            "guard_reason": next((x.get("guard_reason", "") for x in runs["cand"] if not x.get("guard_pass")), "")
@@ -1086,12 +1092,17 @@ def pct(m, best):
 
 # ---- 작업 공간: 원본 클론 + 작업 브랜치 + 입력 복사 + venv
 def phase_workspace():
+    # 복사와 설치는 끝나면 state에 표시한다. 도중에 실패해 --resume하면 표시가 없는 것을 다시 한다
     if not REPO.exists():
-        sh(["git", "clone", "--branch", CFG.get("base_branch", "main"), str(SRC), str(REPO)], cwd=RUN)
-        git("remote", "remove", "origin")
-        git("checkout", "-b", BRANCH)
-        with open(REPO / ".git" / "info" / "exclude", "a") as f:
+        tmp = RUN / "repo.tmp"                          # 다 만든 뒤 이름을 바꾼다 (만들다 끊긴 클론을 완성된 것으로 보지 않게)
+        shutil.rmtree(tmp, ignore_errors=True)
+        sh(["git", "clone", "--branch", CFG.get("base_branch", "main"), str(SRC), str(tmp)], cwd=RUN)
+        git("remote", "remove", "origin", cwd=tmp)
+        git("checkout", "-b", BRANCH, cwd=tmp)
+        with open(tmp / ".git" / "info" / "exclude", "a") as f:
             f.write(f"\n/research_runs/{RUN_ID}/\n")
+        tmp.rename(REPO)
+    if not STATE.get("inputs_copied"):
         for rel in CFG.get("copy_inputs") or []:        # 원본에서 git-ignored 상태인 입력을 복사 (링크하지 않음)
             s, d = SRC / rel, REPO / rel
             if s.is_dir():
@@ -1099,6 +1110,8 @@ def phase_workspace():
             else:
                 d.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(s, d)
+        STATE["inputs_copied"] = True
+        save_state()
     STATE["base_commit"] = STATE["base_commit"] or git("rev-parse", "HEAD")
     STATE["best_commit"] = STATE["best_commit"] or STATE["base_commit"]
     OUT.mkdir(parents=True, exist_ok=True)
@@ -1107,10 +1120,12 @@ def phase_workspace():
     if not PROMPTS_SNAP.exists():                     # 실행 중 도구 프롬프트를 고쳐도 이 실행에 섞이지 않게 스냅샷 고정
         shutil.copytree(TOOL / "prompts", PROMPTS_SNAP)
         llm.PROMPTS = PROMPTS_SNAP
-    if not VENV.exists():
-        sh([base_python(CFG["base_env"]), "-m", "venv", "--system-site-packages", str(VENV)], cwd=RUN)
+    if not STATE.get("env_ready"):
+        sh([base_python(CFG["base_env"]), "-m", "venv", "--clear", "--system-site-packages", str(VENV)], cwd=RUN)
         for c in CFG.get("setup_cmds") or []:
             sh(c)
+        STATE["env_ready"] = True
+        save_state()
     v = sh([PY, "-m", "pip", "list", "--format=freeze"], check=False).stdout
     (OUT / "env.txt").write_text("".join(f"Notice: {a}\n" for a in ADAPT)
                                  + f"{sh([PY, '--version']).stdout}base_commit {STATE['base_commit']}\n\n{v}")
@@ -1142,12 +1157,13 @@ def references():
 
 
 _CITE_CACHE = {}
+CITE_WAITS = (0, 5, 30)                                 # 조회를 시도하기 전에 기다릴 시간(초). 실패하면 다음 칸으로 넘어간다
 
 
 def check_citations(text):
     # 글에 나온 arXiv 번호와 DOI를 arXiv API와 Crossref/DataCite에서 직접 조회한다(모델 없이). 결과는 마크다운 표
     ids = sorted({m for m in re.findall(r"(?<![\d.])(\d{4}\.\d{4,5})(?:v\d+)?(?!\.?\d)", text) if 1 <= int(m[2:4]) <= 12})
-    dois = sorted({d.rstrip(".,;:)]}*_") for d in re.findall(r"\b10\.\d{4,9}/[^\s\"'<>|`]+", text)})
+    dois = sorted({d.rstrip(".,;:)]}*_") for d in re.findall(r"\b10\.\d{4,9}/[^\s\"'<>|`\]\u0080-\uffff]+", text)})
     head, rows = {"User-Agent": "AI-autoresearch citation check"}, []
     cell = lambda x: " ".join(str(x).split()).replace("|", "/")
 
@@ -1167,53 +1183,61 @@ def check_citations(text):
         return {x: (f"| arXiv:{x} | Found | {' | '.join(found[x])} |" if x in found else f"| arXiv:{x} | **Not found** | | | |")
                 for x in batch}
 
+    # 조회 실패는 잠시 뒤 다시 해 보고, 그래도 실패하면 캐시하지 않는다 (다음 조회 때 다시 한다)
+    def lookup_arxiv(chunk):
+        for wait in CITE_WAITS:
+            time.sleep(wait)
+            try:
+                return arxiv_query(chunk)
+            except ValueError as e:                     # 묶음에 잘못된 번호가 있으면 반으로 나눠 찾는다
+                if len(chunk) > 1:
+                    h = len(chunk) // 2
+                    return {**lookup_arxiv(chunk[:h]), **lookup_arxiv(chunk[h:])}
+                why = str(e)
+                break
+            except Exception as e:
+                why = f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+        return {x: f"| arXiv:{x} | Lookup failed ({why}) | | | |" for x in chunk}
+
+    lines = {}
     uncached_ids = [x for x in ids if f"arxiv:{x}" not in _CITE_CACHE]
     for k in range(0, len(uncached_ids), 50):
-        chunk = uncached_ids[k:k + 50]
-        try:
-            for x, line in arxiv_query(chunk).items():
-                _CITE_CACHE[f"arxiv:{x}"] = line
-        except Exception as e:
-            if isinstance(e, ValueError) and len(chunk) > 1:
-                for x in chunk:
-                    try:
-                        _CITE_CACHE[f"arxiv:{x}"] = arxiv_query([x])[x]
-                    except Exception as ex:
-                        _CITE_CACHE[f"arxiv:{x}"] = f"| arXiv:{x} | Lookup failed ({ex if isinstance(ex, ValueError) else type(ex).__name__}) | | | |"
-            else:
-                for x in chunk:
-                    _CITE_CACHE[f"arxiv:{x}"] = f"| arXiv:{x} | Lookup failed ({e if isinstance(e, ValueError) else type(e).__name__}) | | | |"
-    rows += [_CITE_CACHE[f"arxiv:{x}"] for x in ids]
+        lines.update({f"arxiv:{x}": line for x, line in lookup_arxiv(uncached_ids[k:k + 50]).items()})
 
     get = lambda url: json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=head), timeout=20).read())
 
     def fetch_doi(d):
         q = urllib.parse.quote(d)
-        try:
+        for wait in CITE_WAITS:
+            llm._stopping.wait(wait)
             try:
-                m = get(f"https://api.crossref.org/works/{q}")["message"]
-                dp = (m.get("issued") or {}).get("date-parts") or []
-                t, a, y = (m.get("title") or [""])[0], (m.get("author") or [{}])[0].get("family", ""), \
-                    (dp[0][0] if dp and dp[0] else "")
+                try:
+                    m = get(f"https://api.crossref.org/works/{q}")["message"]
+                    dp = (m.get("issued") or {}).get("date-parts") or []
+                    t, a, y = (m.get("title") or [""])[0], (m.get("author") or [{}])[0].get("family", ""), \
+                        (dp[0][0] if dp and dp[0] else "")
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        raise
+                    m = get(f"https://api.datacite.org/dois/{q}")["data"]["attributes"]
+                    c = (m.get("creators") or [{}])[0]
+                    t, a, y = (m.get("titles") or [{}])[0].get("title", ""), c.get("familyName") or c.get("name", ""), \
+                        m.get("publicationYear", "")
+                return f"| doi:{d} | Found | {cell(t)} | {cell(a)} | {y} |"
             except urllib.error.HTTPError as e:
-                if e.code != 404:
-                    raise
-                m = get(f"https://api.datacite.org/dois/{q}")["data"]["attributes"]
-                c = (m.get("creators") or [{}])[0]
-                t, a, y = (m.get("titles") or [{}])[0].get("title", ""), c.get("familyName") or c.get("name", ""), \
-                    m.get("publicationYear", "")
-            return f"| doi:{d} | Found | {cell(t)} | {cell(a)} | {y} |"
-        except urllib.error.HTTPError as e:
-            return f"| doi:{d} | {'**Not found**' if e.code == 404 else f'Lookup failed ({e.code})'} | | | |"
-        except Exception as e:
-            return f"| doi:{d} | Lookup failed ({type(e).__name__}) | | | |"
+                if e.code == 404:
+                    return f"| doi:{d} | **Not found** | | | |"
+                why = f"HTTP {e.code}"
+            except Exception as e:
+                why = type(e).__name__
+        return f"| doi:{d} | Lookup failed ({why}) | | | |"
 
     uncached_dois = [d for d in dois if f"doi:{d}" not in _CITE_CACHE]
     if uncached_dois:
         with ThreadPoolExecutor(min(8, len(uncached_dois))) as ex:
-            for d, line in zip(uncached_dois, ex.map(fetch_doi, uncached_dois)):
-                _CITE_CACHE[f"doi:{d}"] = line
-    rows += [_CITE_CACHE[f"doi:{d}"] for d in dois]
+            lines.update({f"doi:{d}": line for d, line in zip(uncached_dois, ex.map(fetch_doi, uncached_dois))})
+    _CITE_CACHE.update({k: line for k, line in lines.items() if "| Lookup failed" not in line})
+    rows += [_CITE_CACHE.get(k) or lines[k] for k in [f"arxiv:{x}" for x in ids] + [f"doi:{d}" for d in dois]]
     if not rows:
         return "No arXiv IDs or DOIs found in text"
     return "| Citation | Lookup | Title | First Author | Year |\n|---|---|---|---|---|\n" + "\n".join(rows)
@@ -2052,8 +2076,8 @@ def phase_track_ab(track):
             s = attempt_a(work)
             delta = None
             keep = bool(s.get("guard_pass"))
-        elif re.search(r"^SKIP:", text, re.M) or not git("status", "--porcelain"):
-            # 구현하지 않은 시도(상한 실측으로 포기 등)나 바뀐 파일이 없는 시도는 측정하지 않는다
+        elif not git("status", "--porcelain"):
+            # 바뀐 파일이 없는 시도(상한 실측으로 포기 등)는 측정하지 않는다. SKIP이라고 적었어도 코드를 고쳤으면 잰다
             m = re.search(r"^SKIP:\s*(.+)", text, re.M)
             s = {"status": "skip", "guard_pass": None, "guard_reason": "Not implemented: " + (m[1].strip() if m else "no file changes")}
             delta, keep, simpler = None, False, False
@@ -2079,7 +2103,8 @@ def phase_track_ab(track):
             STATE["best_commit"] = git("rev-parse", "HEAD")
             if track in ("A", "D"):                     # 채택된 시도의 경우를 누적표에 합친다 (같은 경우는 최신 값으로)
                 T.setdefault("cases", {}).update({k: {**v, "attempt": f"{track}{it}", "commit": STATE["best_commit"]}
-                                                 for k, v in (s.get("cases") or {}).items()})
+                                                 for k, v in (s.get("cases") or {}).items()
+                                                 if track == "A" or v["guard_pass"]})
                 (MAIN / "comparison_all.md").write_text(case_table(T["cases"]))
             if track == "B":
                 T["best_metric"] = s["primary_metric"]
@@ -2095,7 +2120,7 @@ def phase_track_ab(track):
                 row(f"{it}:{name}", STATE["best_commit"][:9] if keep else "-", status, c, None, summary if i == 0 else "")
         else:
             row(it, STATE["best_commit"][:9] if keep else "-", status, s, delta, summary)
-        fail_why = f" | reason: {s.get('guard_reason')}" if not keep and s.get("guard_reason") and s.get("guard_reason") not in summary else ""
+        fail_why = f" | reason: {s.get('guard_reason')}" if (not keep or track == "D") and s.get("guard_reason") and s.get("guard_reason") not in summary else ""
         mech_str = f" | mechanism: {'; '.join(mech)}" if mech else ""
         cd = sorted((s.get("case_gain") or {}).items(), key=lambda kv: -abs(kv[1]["gain_pct"]))[:4]   # 트랙 B 제어기 실측 (worker 추정과 구분)
         case_str = " | measured vs best (%, + is better): " + ", ".join(f"{k} {v['gain_pct']:+.1f}" for k, v in cd) if cd else ""
@@ -2185,16 +2210,20 @@ def phase_verdict_d():
     for c in claims():
         k, v = c["id"], cases.get(c["id"])
         att = v.get("attempt", "") if v else ""
-        reduced = bool(att) and any(MAIN.glob(f"D_iter_{int(att[1:]):02d}/seed_*/result/{k}/reduced.txt"))
+        # 축소 표시: 그 주장의 폴더에 있는 것, 또는 결과 폴더 바로 아래에 있는 것(그 시도 전체에 해당)
+        reduced = bool(att) and any(any(MAIN.glob(f"D_iter_{int(att[1:]):02d}/seed_*/result/{sub}reduced.txt")) for sub in (f"{k}/", ""))
         if not v or not v.get("guard_pass"):
-            verdict = "Undetermined (run or scoring failed)"
+            verdict, notes = "Undetermined", ["run or scoring failed"]
         elif v.get("trend_ok") and v.get("scale_ok"):
-            verdict = "Reproduced" + (" (reduced scale)" if reduced else "")
+            verdict, notes = "Reproduced", []
         else:
-            verdict = "Not reproduced"
+            verdict, notes = "Not reproduced", [f"{lab} ok in {v[f'{key}_seeds']} seeds" for lab, key in
+                                                (("trend", "trend_ok"), ("scale", "scale_ok")) if v.get(f"{key}_seeds")]
+        notes += ["reduced scale"] if reduced else []
+        verdict += f" ({'; '.join(notes)})" if notes else ""
         verdicts[k] = verdict
         rows.append(f"| {k} | {str(c.get('where', ''))[:30]} | {str(c.get('claim', ''))[:60]} | {(v or {}).get('paper_value')} | "
-                    f"{(v or {}).get('primary_metric')} | {(v or {}).get('trend_ok')} | {(v or {}).get('scale_ok')} | {verdict} |\n")
+                    f"{(v or {}).get('primary_metric')} | {_ok_seeds(v, 'trend_ok')} | {_ok_seeds(v, 'scale_ok')} | {verdict} |\n")
     (MAIN / "reproduction.json").write_text(json.dumps(verdicts, ensure_ascii=False, indent=2))
     (MAIN / "reproduction.md").write_text(
         "Per-claim reproduction verdicts (Reproduced when both trend and order of magnitude match across all seeds)\n\n"
@@ -2220,17 +2249,35 @@ def _t95(df):
     return _T95_TABLE[df] if df in _T95_TABLE else 1.959964 + 2.37227 / df + 2.8225 / (df * df)
 
 
+def _is_reference_id(mid, ref_ids):
+    # 정답을 알아야 계산할 수 있는 참고선(오라클 등). 표에는 남기지만 최고 기준선으로 뽑지 않는다
+    return mid.startswith("reference_") or any(mid == r or mid.startswith(f"{r}_") for r in ref_ids)
+
+
 def _is_baseline_id(mid, base_ids, cand_ids=None):
     if mid.endswith("_noisy"):
         return False
     if cand_ids and (mid in cand_ids or any(mid.startswith(f"{c}_") for c in cand_ids)):
         return False
     return (mid in base_ids or any(mid.startswith(f"{b}_") for b in base_ids)
-            or bool(re.match(r"^(?:base|baseline)(?:[_\-\d]|$)", mid, re.I)))
+            or bool(re.match(r"^(?:base|baseline|reference)(?:[_\-\d]|$)", mid, re.I)))
 
 
-def _paired_vs_baselines(per, fc, base_ids, cand_ids=None):
-    # 같은 regime과 같은 시드에서 각 후보와 최고 기준선의 짝지은 차이(후보 - 기준선)와 95% Student-t 신뢰구간을 계산한다
+def _problem_diffs(cand_runs, base_runs):
+    # metrics.py가 문제별 점수("items")를 냈으면 (시드별 평균 차이, 문제별 평균 차이). 시드마다 문제 목록이 같지 않으면 None
+    its = [r.get("items") for r in cand_runs + base_runs]
+    if not its or len(cand_runs) != len(base_runs) or not all(isinstance(x, dict) and x for x in its):
+        return None
+    keys = sorted(its[0])
+    if len(keys) < 2 or any(set(x) != set(keys) or len(nums([x], k)) != 1 for x in its for k in keys):
+        return None
+    d = [[c["items"][k] - b["items"][k] for k in keys] for c, b in zip(cand_runs, base_runs)]
+    return [statistics.mean(row) for row in d], [statistics.mean(col) for col in zip(*d)]
+
+
+def _paired_vs_baselines(per, fc, base_ids, cand_ids=None, ref_ids=()):
+    # 같은 regime과 같은 시드에서 각 후보와 최고 기준선의 짝지은 차이(후보 - 기준선)와 95% Student-t 신뢰구간을 계산한다.
+    # 문제별 점수가 있으면 시드 변동과 문제 변동의 분산을 더하고 자유도는 Welch-Satterthwaite 식으로 구한다. 없으면 시드 변동만 본다
     by_reg = {}
     for k in per:
         reg = k.split("@", 1)[1] if "@" in k else "main"
@@ -2241,9 +2288,10 @@ def _paired_vs_baselines(per, fc, base_ids, cand_ids=None):
         cands = [k for k in keys if k not in bases]
         if not bases or not cands:
             continue
-        valid_b = [b for b in bases if fc.get(b, {}).get("guard_pass") and fc[b].get("primary_metric") is not None]
+        real_b = [b for b in bases if not _is_reference_id(b.split("@", 1)[0], ref_ids)]
+        valid_b = [b for b in real_b if fc.get(b, {}).get("guard_pass") and fc[b].get("primary_metric") is not None]
         if not valid_b:
-            valid_b = [b for b in bases if fc.get(b, {}).get("primary_metric") is not None]
+            valid_b = [b for b in real_b if fc.get(b, {}).get("primary_metric") is not None]
         if not valid_b:
             continue
         best_b = (max if DIRECTION == "higher_is_better" else min)(valid_b, key=lambda b: fc[b]["primary_metric"])
@@ -2254,11 +2302,16 @@ def _paired_vs_baselines(per, fc, base_ids, cand_ids=None):
                 if (isinstance(cv, (int, float)) and not isinstance(cv, bool) and math.isfinite(cv)
                         and isinstance(bv, (int, float)) and not isinstance(bv, bool) and math.isfinite(bv)):
                     diffs.append(cv - bv)
+            by_problem = _problem_diffs(per.get(ck, []), per.get(best_b, []))
+            diffs, probs = by_problem or (diffs, [])
             n = len(diffs)
             mean_d = statistics.mean(diffs) if diffs else None
-            if n >= 2:
-                se = statistics.stdev(diffs) / (n ** 0.5)
-                half = _t95(n - 1) * se
+            # 변동 원인마다 (평균의 분산, 자유도)
+            parts = [(statistics.variance(x) / len(x), len(x) - 1) for x in (diffs, probs) if len(x) >= 2]
+            if n >= 2 or probs:
+                var = sum(v for v, _ in parts)
+                se = var ** 0.5
+                half = _t95(max(1, int(var ** 2 / sum(v ** 2 / df for v, df in parts)))) * se if var else 0.0
                 lo, hi = mean_d - half, mean_d + half
                 if DIRECTION == "higher_is_better":
                     verdict = "better (95% CI > 0)" if lo > 0 else ("worse (95% CI < 0)" if hi < 0 else "indistinguishable (95% CI includes 0)")
@@ -2271,7 +2324,7 @@ def _paired_vs_baselines(per, fc, base_ids, cand_ids=None):
             rows.append({
                 "regime": reg, "candidate": ck.split("@", 1)[0], "baseline": best_b.split("@", 1)[0],
                 "candidate_case": ck, "baseline_case": best_b, "diff_mean": mean_d, "paired_se": se,
-                "ci_low": lo, "ci_high": hi, "n_pairs": n, "verdict": verdict,
+                "ci_low": lo, "ci_high": hi, "n_pairs": n, "n_problems": len(probs) or None, "verdict": verdict,
             })
     return rows
 
@@ -2281,13 +2334,18 @@ def _paired_table(rows):
         return ""
     g4 = lambda x: f"{x:.4g}" if isinstance(x, float) else "-"
     head = (f"\n\n## Paired Difference vs Best Baseline per Regime (95% t-CI)\n\n"
-            f"Direction: {DIRECTION}. Diff = Candidate - Best Baseline on matched seeds (two-sided 95% Student-t CI; df = n - 1).\n\n"
-            "| Regime | Candidate | Best Baseline | Diff Mean | Paired SE | 95% CI | Pairs | Verdict |\n"
-            "|---|---|---|---|---|---|---|---|\n")
+            f"Direction: {DIRECTION}. Diff = Candidate - Best Baseline on matched seeds (two-sided 95% Student-t CI). "
+            "Reference lines that need the hidden answer are never picked as the best baseline.\n"
+            "CI Covers: 'seeds + problems' includes variation across test problems (Diff is the mean per-problem score difference). "
+            "'seeds only' does not: the interval is too narrow and says nothing about other test problems.\n"
+            f"{len(rows)} comparisons, no multiple-comparison correction.\n\n"
+            "| Regime | Candidate | Best Baseline | Diff Mean | Paired SE | 95% CI | Pairs | CI Covers | Verdict |\n"
+            "|---|---|---|---|---|---|---|---|---|\n")
     body = "".join(
         f"| {r['regime']} | {r['candidate']} | {r['baseline']} | {g4(r['diff_mean'])} | {g4(r['paired_se'])} | "
         + (f"[{g4(r['ci_low'])}, {g4(r['ci_high'])}]" if r["ci_low"] is not None else "-")
-        + f" | {r['n_pairs']} | {r['verdict']} |\n" for r in rows)
+        + f" | {r['n_pairs']} | " + (f"seeds + {r['n_problems']} problems" if r["n_problems"] else "seeds only")
+        + f" | {r['verdict']} |\n" for r in rows)
     return head + body
 
 
@@ -2355,7 +2413,8 @@ def phase_final_test_a():
     base_ids = {str(b.get("id")) for b in (sel.get("sota_baselines") or []) if b.get("id")}
     cand_ids = {str(c.get("id")) for c in (sel.get("selected_candidates") or []) + (rev.get("new_candidates") or [])
                 if isinstance(c, dict) and c.get("id")}
-    pair_rows = _paired_vs_baselines(per, fc, base_ids, cand_ids)
+    ref_ids = {str(b["id"]) for b in (sel.get("sota_baselines") or []) if b.get("id") and b.get("reference") is True}
+    pair_rows = _paired_vs_baselines(per, fc, base_ids, cand_ids, ref_ids)
     if pair_rows:
         (MAIN / "final_test_pairs.json").write_text(json.dumps(pair_rows, ensure_ascii=False, indent=2))
     m = CONTRACT.get("metric", "metric")
@@ -2408,13 +2467,15 @@ def _is_int(v):
 
 def run_hunter(rd):
     script = rd / "counterexample_hunter.py"
-    to = RUN_TIMEOUT * 60 if RUN_TIMEOUT else None
+    to = (RUN_TIMEOUT or 30) * 60                       # 반례 탐색은 끝나지 않을 수 있어 기본 30분에서 끊는다
     for attempt in range(BUDGET["max_crash_repairs"] + 1):
         r = sh([PY, str(script)], cwd=rd, check=False, timeout=to) if script.exists() else None
         log = f"{r.stdout}{r.stderr}" if r else "counterexample_hunter.py not found"
         (rd / "hunter.log").write_text(log)
-        j = last_json(r.stdout) if r and r.returncode == 0 else None
-        if j:
+        j = last_json(r.stdout) if r else None
+        # 비정상 종료여도 반례를 찾았다고 적었으면 그 결과를 쓴다 (반례를 찾은 뒤 assert나 종료 코드 1로 끝나는 스크립트)
+        found = bool(j) and _is_int(j.get("counterexamples_found")) and j["counterexamples_found"] > 0
+        if j and (r.returncode == 0 or found):
             # 네 범주를 모두 시험해야 한다. 등호 근처는 등호가 성립하는 입력이 없다는 이유를 적으면 0이어도 된다
             cats = j.get("by_category") if isinstance(j.get("by_category"), dict) else {}
             miss = [c for c in HUNT_CATS if not (_is_int(cats.get(c)) and cats[c] > 0)
@@ -2928,6 +2989,16 @@ PHASE_LABELS = {
     "audit": "Phase 5: Cross-vendor audit and report verification",
     "final": "Final checkpoint: Summary and branch creation",
 }
+
+def _on_signal(sig, frame):
+    # Ctrl-C, kill, tmux 종료: 띄워 둔 CLI와 실험을 모두 끝내고 멈춘다. 남겨 두면 재개한 실행과 같은 클론을 함께 고친다
+    llm.stop_all()
+    raise KeyboardInterrupt
+
+
+for _sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    if signal.getsignal(_sig) != signal.SIG_IGN:        # nohup으로 띄웠으면 SIGHUP은 그대로 무시한다
+        signal.signal(_sig, _on_signal)
 
 save_state()
 try:

@@ -25,7 +25,7 @@
 출력은 아래 형식의 ```json 블록 하나뿐이다. 다른 글을 붙이지 않는다.
 ```json
 {
-  "sota_baselines": [{"id": "plain_mc", "name": "...", "kind": "classical|quantum", "source": "..."}],
+  "sota_baselines": [{"id": "plain_mc", "name": "...", "kind": "classical|quantum", "source": "...", "reference": false}],
   "claim_tree": {
     "utility": "주 효용 주장 (트랙 A 필수. 무엇이 어떤 조건에서 기준선 대비 어떤 의미를 갖는지)",
     "mechanism": "인과 및 메커니즘 주장 (트랙 A. 소거 실험이나 진단량으로 판별할 원리; 해당 없으면 'N/A (사유)')",
@@ -39,4 +39,5 @@
 필드 규칙:
 - 모든 `id`(기준선, 선별 후보, 탈락 후보)는 `BASE_1`, `D1_A` 같은 일련번호 대신 기법과 역할이 읽히는 고유한 짧은 영문 소문자 슬러그(영문, 숫자, 밑줄)로 짓는다.
 - `name`과 `title`은 알림 표에 그대로 나오므로 표준 용어 중심의 30자 이내 짧은 이름으로 쓰고(예: `지수 ZNE`, `행 단위 벡터화`), 불필요한 신조어나 설정값, 괄호 부연은 넣지 않는다.
+- `reference`는 정답을 알아야 계산할 수 있어 실제로는 쓸 수 없는 참고선(오라클, 참 노이즈율을 넣은 추정 등)이면 true, 실제로 쓸 수 있는 기준선이면 false다. true인 것은 최종 비교에서 최고 기준선으로 뽑히지 않는다. 쓸 수 있는 기준선을 하나 이상 둔다.
 - `quantum_rationale`은 양자 후보에만 적고, `claim_tree`와 `target_claim`은 트랙 A에만 적는다. `kill_if`는 모든 후보에 토론 최종판을 옮긴다.

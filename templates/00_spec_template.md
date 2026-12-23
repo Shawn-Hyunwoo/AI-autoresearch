@@ -40,31 +40,32 @@ budget:                           # 쓰는 트랙의 항목만 있으면 된다.
                                   #   동시에 돌린다. 동시 실행이 죽은 시드는 혼자 다시 돌린다. build_cmd가 있으면 꺼진다
   diagnostic: true                # (트랙 A, 선택, 기본 true) 문헌 조사 직후 소규모 사전 현상 진단으로 기준선 실패 원인을 먼저 실측한다
   mid_review_gate: "ask"          # (트랙 A, 선택, 기본 "ask") 1막 뒤 중간 연구 리뷰 및 피벗 게이트: "ask"(사람 확인 대기) | "auto"(AI 디렉터 판정대로 자동 진행) | "off"(생략)
-  bench_rounds: 3                 # (트랙 B) 수정 전과 수정 후를 번갈아 잴 횟수. 중앙값으로 비교한다
+  bench_rounds: 3                 # (트랙 B) 수정 전과 수정 후를 번갈아 잴 횟수. 중앙값으로 비교한다. 벤치 경우가 많으면 5
   call_timeout_min: null          # 모델 호출 한 번의 시간 제한(분). null이면 제한 없음
-  run_timeout_min: null           # (트랙 A/B/D) 실험 스크립트 1회의 시간 상한(분). 넘기면 끊고 비정상 종료로 처리. null이면 상한 없음
+  run_timeout_min: null           # (공통) 실험 스크립트 1회의 시간 상한(분). 넘기면 끊고 비정상 종료로 처리. null이면 트랙 A/B/D는
+                                  #   상한 없음, 트랙 C의 반례 탐색은 30분
 stages:                           # 단계별 모델 배정. 쓰는 트랙의 단계는 모두 있어야 한다
                                   # 이 표에 벤더가 하나뿐이면 아래 '다른 벤더' 규칙을 '다른 모델'로 낮춰 적용한다
-                                  # 기본 배정: fable은 한 번만 부르는 결정적 단계, opus는 반복 루프와 글쓰기,
+                                  # 기본 배정: opus는 핵심 단계와 반복 루프, 글쓰기 전반,
                                   #   codex는 몇 번만 부르는 비평·반박·감사, agy는 대조와 검증(지어내지 않는 쪽이 강하다)
   phase1_recon:
     slots:                        # role마다 prompts/phase1_<role>.md
       - {provider: claude, model: opus, effort: medium, role: repo_scan}
-      - {provider: claude, model: fable, effort: high, role: lit_search}   # 트랙 A, C: 세 벤더가 따로 조사한 것을 합치고
+      - {provider: claude, model: opus, effort: xhigh, role: lit_search}   # 트랙 A, C: 세 벤더가 따로 조사한 것을 합치고
                                                                         #   검증한다. 트랙 B: 혼자 조사한다
   # phase1_diagnostic: {provider: claude, model: opus, effort: high}    # (트랙 A, 선택) 사전 현상 진단 모델. 생략하면 phase4_track_a.experimenter 사용
   phase2_ideation:
     divergers:                    # 아이디어를 내는 모델. 같은 모델을 여러 줄 넣을 때는 lens로 관점을 나눈다
-      - {provider: claude, model: fable, effort: high, lens: "이론·수학 구조 관점"}
+      - {provider: claude, model: opus, effort: xhigh, lens: "이론·수학 구조 관점"}
       - {provider: claude, model: opus, effort: xhigh, lens: "고전 대비·반증 대조 관점"}
       - {provider: agy, model: neon, effort: high, lens: "다른 분야 기법 이식 관점"}
     critics:                      # diverger마다 한 명씩 1:1로 짝지어 토론한다. 다른 벤더를 먼저 짝짓는다.
       - {provider: codex, model: astra, effort: high}  # critic이 채택·탈락을 정하므로 diverger보다 약하지 않게 둔다
       - {provider: agy, model: neon, effort: xhigh}
       - {provider: claude, model: opus, effort: xhigh}
-    selector: {provider: claude, model: fable, effort: high}
+    selector: {provider: claude, model: opus, effort: xhigh}
   phase3_pilot:
-    builder: {provider: claude, model: fable, effort: high}   # 채점 코드를 쓴다. 틀리면 뒤 단계가 모두 틀리므로 강하게 둔다
+    builder: {provider: claude, model: opus, effort: xhigh}   # 채점 코드를 쓴다. 틀리면 뒤 단계가 모두 틀리므로 강하게 둔다
     explainer: {provider: agy, model: neon, effort: medium}  # 파일럿 확인 단계에서 채점 코드가 하는 일을 자연어로 설명. builder와 다른 벤더 권장
     # auditor: {provider: agy, model: neon, effort: high}    # (선택) 잠금 전 채점 코드를 사전 감사할 다른 벤더 모델. 생략하면 phase5_audit.auditors에서 builder와 다른 벤더를 자동 선택
   crash_repair: {provider: claude, model: opus, effort: high}
@@ -75,12 +76,11 @@ stages:                           # 단계별 모델 배정. 쓰는 트랙의 �
     worker: {provider: claude, model: opus, effort: high}
     unstuck_peer: {provider: agy, model: neon, effort: xhigh}
   phase4_track_c:
-    prover: {provider: claude, model: fable, effort: high,
-             after_quota: {provider: claude, model: opus, effort: xhigh}}
+    prover: {provider: claude, model: opus, effort: xhigh}
     refuter: {provider: codex, model: astra, effort: high,
               after_quota: {provider: agy, model: neon, effort: xhigh}}
   phase1_paper:                   # (트랙 D) reader가 논문에서 재현할 주장을 뽑고, 다른 벤더의 cross_reader가 논문과 대조해 고친다
-    reader: {provider: claude, model: fable, effort: high}
+    reader: {provider: claude, model: opus, effort: xhigh}
     cross_reader: {provider: agy, model: neon, effort: high}
   phase4_track_d:
     reproducer: {provider: claude, model: opus, effort: xhigh}

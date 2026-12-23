@@ -34,14 +34,40 @@ def _killpg(pid):
         pass
 
 
+# 제어기가 새 프로세스 그룹으로 띄운 CLI와 실험. 제어기가 신호로 끝날 때 stop_all이 모두 끝낸다
+_live, _stopping = set(), threading.Event()
+
+
+def popen(cmd, **kw):
+    if _stopping.is_set():
+        raise KeyboardInterrupt
+    p = subprocess.Popen(cmd, start_new_session=True, **kw)
+    _live.add(p.pid)
+    if _stopping.is_set():                      # 띄우는 사이에 신호가 왔으면 바로 끝낸다
+        _killpg(p.pid)
+    return p
+
+
+def finished(p):
+    # 끝난 프로세스를 목록에서 뺀다. 신호로 끝난 것이면 실패로 보고 다시 시도하지 않게 멈춘다
+    _live.discard(p.pid)
+    if _stopping.is_set():
+        raise KeyboardInterrupt
+
+
+def stop_all():
+    _stopping.set()
+    for pid in list(_live):
+        _killpg(pid)
+
+
 def _run(argv, stdin, cwd, env, timeout_s=None):
     # 새 프로세스 그룹으로 띄워, 시간 제한이나 Ctrl-C 때 CLI가 띄운 셸과 실험 프로세스까지 함께 끝낸다.
     # stdin이 없으면 DEVNULL: tmux 터미널 입력을 CLI가 가져가지 않게 한다.
     eff_to = TIMEOUT if timeout_s is None else (min(TIMEOUT, timeout_s) if TIMEOUT is not None else timeout_s)
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env,
-                             start_new_session=True)
+        p = popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env)
     except FileNotFoundError:   # CLI 자동 업데이트 중에는 실행 파일이 잠깐 없다. 실패로 보고 다시 시도하게 한다
         return 127, "", f"[Executable not found: {argv[0]}]"
     try:
@@ -55,6 +81,8 @@ def _run(argv, stdin, cwd, env, timeout_s=None):
         _killpg(p.pid)
         p.wait()
         raise
+    finally:
+        finished(p)
 
 
 def fill(text, ctx):
@@ -63,7 +91,7 @@ def fill(text, ctx):
 
 
 def _limited(slot):
-    # 한도 초과는 모델 단위로 기록한다 (예: claude의 fable 주간 한도가 다 차도 opus는 쓸 수 있다)
+    # 한도 초과는 모델 단위로 기록한다 (예: codex의 astra 한도가 다 차도 sol은 쓸 수 있다)
     calls, ex = STATE.setdefault("calls", {}), STATE.get("exhausted", [])
     if slot["provider"] in ex or f"{slot['provider']}/{slot['model']}" in ex:
         return True
@@ -71,8 +99,8 @@ def _limited(slot):
 
 
 def _is_quota(text):
-    # 순수 숫자 패턴(예: "429")은 단어 경계로 매칭해 줄번호·수치 오탐을 막는다
-    return any(re.search(rf"\b{re.escape(q)}\b", text) if q.isdigit() else q in text
+    # 순수 숫자 패턴(예: "429")은 오류 코드로 적힌 것만 본다 (토큰 수나 줄번호로 나온 429는 아니다)
+    return any(re.search(rf"\b(?:error|status|http|\w*code)\W{{0,4}}{re.escape(q)}\b", text) if q.isdigit() else q in text
                for q in P["quota_patterns"])
 
 
@@ -130,7 +158,8 @@ def escalate(slot):
     if key in steps and steps.index(key) + 1 < len(steps):
         return {**slot, **v["escalation_ladder"][steps.index(key) + 1]}
     i = v["efforts"].index(slot["effort"])
-    return {**slot, "effort": v["efforts"][min(i + 1, len(v["efforts"]) - 1)]}
+    up = v["efforts"][min(i + 1, len(v["efforts"]) - 1)]
+    return slot if up == "max" else {**slot, "effort": up}   # max는 느린 데 비해 나아지는 폭이 작아 올리지 않는다
 
 
 def _lang_rule(lang):
@@ -213,8 +242,7 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, met
         if rc == 127 and not waited:               # 실행 파일 없음: CLI 자동 업데이트 중이면 잠깐 없다. 다시 생길 때까지
             waited = True                          # 최대 5분 기다리고 실패로 세지 않는다
             for _ in range(20):
-                time.sleep(15)
-                if shutil.which(argv[0]):
+                if _stopping.wait(15) or shutil.which(argv[0]):
                     break
             continue
         text = out_file.read_text() if v.get("output") == "file" and out_file.exists() else out
@@ -255,7 +283,7 @@ def call(slot, body, out_file, *, mode, cwd, env, human=False, session=None, met
         tail = (out[-3000:] + err[-3000:]).lower()
         is_q = short_quota or _is_quota(tail)
         if not is_q:
-            time.sleep(15)                         # 일시적 문제(CLI 업데이트, 네트워크)가 지나가게 잠깐 기다린다
+            _stopping.wait(15)                     # 일시적 문제(CLI 업데이트, 네트워크)가 지나가게 잠깐 기다린다
         with _lock:
             if session is not None:
                 session["id"] = None               # 이어 쓰기가 실패했으면 다음 시도는 새 세션 + 대화 기록
