@@ -153,7 +153,11 @@ _METRIC_STR = str(CONTRACT.get("metric") or "")
 if "A" in TRACKS and re.search(r"(?:vs\.?|over|minus|above|below)\s+base|delta[\s_-]*(?:vs|over|from)[\s_-]*base|기준선\s*대비|대비\s*차이", _METRIC_STR, re.I):
     ADAPT.append(f"Primary metric '{_METRIC_STR}' looks relative to a baseline; Track A primary_metric should be an absolute per-case score (put deltas in secondary_metrics).")
 
-# 작성 모델과 반박·감사 모델은 계열(벤더)이 달라야 한다. 한도 초과로 대체된 뒤까지는 보장하지 않는다.
+if "D" in TRACKS:                                       # 뒤 단계(채점 코드, 사전 감사, 재현, 감사)도 논문 원문을 열 수 있게 위치를 알린다
+    SPEC_TEXT += (f"\n\n재현할 논문의 위치(클론 안): {REPO / '.ar_refs' / 'paper' / PAPER.name}"
+                  " (글자로 뽑은 것이 있으면 같은 폴더의 paper.txt)\n")
+
+# 작성 모델과 반박·감사 모델은 계열(벤더)이 달라야 한다. 한도 초과로 대체되면 감사 때 실제 모델로 다시 보고 경고한다.
 MAIN_KINS = {kin(STAGES[f"phase4_track_{t.lower()}"][r])
              for t, r in (("A", "experimenter"), ("B", "worker"), ("C", "prover"), ("D", "reproducer")) if t in TRACKS}
 if "D" in TRACKS and kin(STAGES["phase1_paper"]["reader"]) == kin(STAGES["phase1_paper"]["cross_reader"]):
@@ -378,7 +382,10 @@ def last_json(text):
 
 def block_json(text):
     m = re.search(r"```json\s*(.*?)```", text, re.S)
-    return json.loads(m.group(1) if m else text[text.index("{"): text.rindex("}") + 1])
+    j = json.loads(m.group(1) if m else text[text.index("{"): text.rindex("}") + 1])
+    if not isinstance(j, dict):                         # 배열로 답하면 agent_json이 형식을 고쳐 다시 내라고 요청한다
+        raise ValueError("JSON 객체가 아님")
+    return j
 
 
 def sha256(p):
@@ -395,6 +402,12 @@ def _out_stem(out_file):
 def _actual_meta(out_file, fallback=None):
     m = (STATE.get("actual_models") or {}).get(_out_stem(out_file))
     return m if isinstance(m, dict) and m.get("provider") else (fallback or {})
+
+
+def _main_kins():
+    # 본 실험을 맡은 계열. 계획서의 배정에, 한도 초과로 대체되어 실제로 답한 모델을 더한다
+    return MAIN_KINS | {kin(m) for k, m in (STATE.get("actual_models") or {}).items()
+                        if re.search(r"^04_main_(?:[ABD]_iter_\d+_agent|C_round_\d+_proof)$", k) and m.get("provider")}
 
 
 def _fmt_model(meta, fallback=None, with_effort=True):
@@ -1033,6 +1046,26 @@ def bench_pair(work, commits, rounds):
 CASE_GAIN_PCT, CASE_LOSS_PCT = 10.0, 5.0
 
 
+def case_gains(cand, best):
+    # 경우별 비교: metrics.py의 "cases"(경우 이름: 측정값, 주 지표와 같은 단위와 방향)를 라운드 중앙값끼리 비교한다.
+    # 두 커밋의 모든 라운드가 guard를 통과하고 모든 라운드의 경우 이름과 유한한 값이 같을 때만 한다 (빠진 경우로 악화가 가려지지 않게)
+    # gain_pct는 양수가 좋아진 쪽. all_better/all_worse는 cand의 모든 라운드 값이 best의 모든 라운드 값보다 좋은지/나쁜지
+    rows = [x.get("cases") for x in cand + best]
+    keys = set(rows[0]) if rows and isinstance(rows[0], dict) else set()
+    if not keys or not all(x.get("guard_pass") and nums([x]) for x in cand + best) \
+            or not all(isinstance(r, dict) and set(r) == keys and all(nums([r], k) for k in keys) for r in rows):
+        return {}
+    sign, gain = -1 if DIRECTION == "lower_is_better" else 1, {}
+    for key in sorted(keys):
+        c, b = [x["cases"][key] for x in cand], [x["cases"][key] for x in best]
+        g = pct(statistics.median(c), statistics.median(b))
+        if g is None:                                   # 비교할 수 없는 경우(기준값 0 등)가 있으면 경우별 판정을 하지 않는다
+            return {}
+        gain[key] = {"gain_pct": g, "all_better": min(sign * v for v in c) > max(sign * v for v in b),
+                     "all_worse": max(sign * v for v in c) < min(sign * v for v in b)}
+    return gain
+
+
 def attempt_b(work):
     # 트랙 B 시도 1회: (1) 한 번 실행해 오류와 guard 확인 (crash면 수리) (2) 후보를 작업 브랜치에 임시 커밋
     # (3) 후보와 현재 최고 커밋을 번갈아 bench_rounds번씩 재고 중앙값을 비교한다 (라운드마다 순서를 바꿔 순서 효과를 줄인다)
@@ -1050,22 +1083,7 @@ def attempt_b(work):
     bm = statistics.median(bv) if bv else None
     cand_ok = all(x.get("guard_pass") for x in runs["cand"]) and len(cv) == len(runs["cand"])
     best_ok = all(x.get("guard_pass") for x in runs["best"]) and len(bv) == len(runs["best"])
-    # 경우별 비교: metrics.py의 "cases"(경우 이름: 측정값, 주 지표와 같은 단위와 방향)를 라운드 중앙값끼리 비교한다.
-    # 두 커밋의 모든 라운드가 guard를 통과하고 모든 라운드의 경우 이름과 유한한 값이 같을 때만 한다 (빠진 경우로 악화가 가려지지 않게)
-    # gain_pct는 양수가 좋아진 쪽. all_better/all_worse는 후보의 모든 라운드 값이 현재 최고의 모든 라운드 값보다 좋은지/나쁜지
-    cs = [x.get("cases") for x in runs["cand"] + runs["best"]]
-    keys = set(cs[0]) if cs and isinstance(cs[0], dict) else set()
-    same = cand_ok and best_ok and bool(keys) and all(isinstance(r, dict) and set(r) == keys and all(nums([r], k) for k in keys) for r in cs)
-    sign = -1 if DIRECTION == "lower_is_better" else 1
-    gain = {}
-    for key in sorted(keys) if same else []:
-        c, b = [r["cases"][key] for r in runs["cand"]], [r["cases"][key] for r in runs["best"]]
-        g = pct(statistics.median(c), statistics.median(b))
-        if g is not None:
-            gain[key] = {"gain_pct": g, "all_better": min(sign * v for v in c) > max(sign * v for v in b),
-                         "all_worse": max(sign * v for v in c) < min(sign * v for v in b)}
-    if len(gain) != len(keys):                          # 비교할 수 없는 경우(기준값 0 등)가 있으면 경우별 판정을 하지 않는다
-        gain = {}
+    gain = case_gains(runs["cand"], runs["best"])
     # 한 경우라도 중앙값이 CASE_GAIN_PCT 이상 좋아지고 모든 라운드 값이 더 좋으며, 중앙값이 CASE_LOSS_PCT 이상 나빠지고
     # 모든 라운드 값이 더 나쁜 경우가 없고, 전체 지표도 나빠지지 않았으면 채택 후보
     won = [k for k, v in gain.items() if v["gain_pct"] >= CASE_GAIN_PCT and v["all_better"]]
@@ -1419,7 +1437,7 @@ def write_lessons():
     mech_lines = [m[1].strip() for ln in read(MAIN / "notes.md").splitlines()
                   if "[keep]" in ln and (m := re.search(r"\|\s*mechanism:\s*(.+)$", ln))]
     for ml in mech_lines[-4:]:
-        lines.append(f"- Verified mechanism: {ml[:240]}")
+        lines.append(f"- Mechanism noted by the experimenter (written before that attempt was scored, not verified): {ml[:240]}")
     rep = read(OUT / "06_report.md")
     m = re.search(r"^##\s*1\.[^\n]*\n(.*?)(?=^##\s|\Z)", rep, re.S | re.M)
     if m:                                                # 정상 실행으로 입증·반증된 결론도 다음 실행에 남긴다
@@ -2153,7 +2171,9 @@ def phase_track_ab(track):
               f"model {_fmt_dur(model_sec)} + exec/score {_fmt_dur(exec_sec)}\n"
               + "".join(f"  - {m[:300]}\n" for m in re.findall(r"^SUMMARY:\s*(.+)", text, re.M)[:5]) + metric_lines,
               end="", flush=True)
-        if T["stale"] >= 2:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (A/B) 다른 계열 자문
+        T["iter"] = it                                   # 회차가 끝난 뒤에 증가 (--resume 시 미완료 회차 유실 방지)
+        save_state()
+        if T["stale"] >= 2 and it < BUDGET["max_iterations"]:                              # 두 번 연속 실패나 정체: 더 강한 모델로 바꾸고, (A/B) 다른 계열 자문
             STATE["slots"][f"{track}_{role}"] = llm.escalate(cur)
             if track == "B" and st.get("unstuck_peer"):
                 T["advice"] = agent("B_unstuck", st["unstuck_peer"], prompt(
@@ -2168,8 +2188,7 @@ def phase_track_ab(track):
                         results=tail(tsv), notes=tail(notes, 60), regimes=regimes),
                         work / "unstuck.md", "readonly")
             T["stale"] = 0
-        T["iter"] = it                                   # 회차가 끝난 뒤에 증가 (--resume 시 미완료 회차 유실 방지)
-        save_state()
+            save_state()
         wants_done = keep and bool(re.search(r"^NEXT:\s*done\s*$", text, re.M | re.I)) and it >= len(cands)
         can_mid = (track == "A" and MID_REVIEW_GATE != "off" and BUDGET["max_iterations"] >= 5
                    and not T.get("mid_reviewed") and it < BUDGET["max_iterations"])
@@ -2369,7 +2388,6 @@ def phase_final_test_a():
         groups.setdefault((c["attempt"], c.get("commit") or STATE["best_commit"]), []).append(name)
     per, base, seeds = {}, MAIN / "final_test", [1000 + sd for sd in range(BUDGET["seeds"])]
     gpus = detect_gpus() if SEED_PAR else []
-    shutil.rmtree(base, ignore_errors=True)
     val.rename(park)
     fin.rename(val)
     try:
@@ -2378,28 +2396,39 @@ def phase_final_test_a():
             git("clean", "-fd")
             script = MAIN / f"A_iter_{int(att[1:]):02d}" / "run.sh"
             extra = {"AR_CASES": ",".join(names)}        # 하위 호환: run.sh가 지원하면 필요한 경우만 실행한다
-            runs = {}
-            if SEED_PAR and len(seeds) > 2:
-                first_res = base / att / f"seed_{seeds[0]}" / "result"
-                r0, k = measure_parallel(lambda: run_once(script, first_res, seeds[0], extra), len(seeds) - 1, gpus)
-                runs[seeds[0]] = r0
+            # 끝까지 돌고 채점된 시드는 done.json에 남긴다. 중간에 끊겨 재개하면 같은 커밋과 경우일 때 그 점수를 그대로 쓴다
+            key, scores, runs = {"commit": commit, "cases": sorted(names)}, {}, {}
+            for sd in seeds:
+                old = json.loads(read(base / att / f"seed_{sd}" / "done.json") or "{}")
+                if old.get("key") == key:
+                    scores[sd] = old["scores"]
+                else:
+                    shutil.rmtree(base / att / f"seed_{sd}", ignore_errors=True)
+            todo = [sd for sd in seeds if sd not in scores]
+            if SEED_PAR and len(todo) > 2:
+                first_res = base / att / f"seed_{todo[0]}" / "result"
+                r0, k = measure_parallel(lambda: run_once(script, first_res, todo[0], extra), len(todo) - 1, gpus)
+                runs[todo[0]] = r0
                 if k > 1:
                     runs.update(run_parallel_seeds(
-                        script, [(sd, base / att / f"seed_{sd}" / "result") for sd in seeds[1:]], k, gpus, extra))
-                    failed = [sd for sd in seeds[1:] if runs[sd][0]]
-                    for sd in failed:                    # 동시 실행에서 죽은 시드는 혼자 다시 돌린다
-                        runs[sd] = run_once(script, base / att / f"seed_{sd}" / "result", sd, extra)
-            for sd in seeds:
+                        script, [(sd, base / att / f"seed_{sd}" / "result") for sd in todo[1:]], k, gpus, extra))
+            for sd in todo:
                 res = base / att / f"seed_{sd}" / "result"
                 rc, log, wall = runs[sd] if sd in runs else run_once(script, res, sd, extra)
+                if rc:                                   # 일시 오류(메모리, 동시 실행 등)일 수 있어 혼자 한 번 더 돌린다
+                    rc, log, wall = run_once(script, res, sd, extra)
                 res.parent.mkdir(parents=True, exist_ok=True)
                 (res.parent / "run.log").write_text(log)
-                for n in names:
-                    per.setdefault(n, []).append(
-                        score(res / n, wall, n.split("@", 1)[1] if "@" in n else None, final=True)
-                        if rc == 0 and (res / n).is_dir() else
-                        {"guard_pass": False, "primary_metric": None,
-                         "guard_reason": f"Crashed: {log[-200:]}" if rc else "Case directory missing"})
+                scores[sd] = {n: score(res / n, wall, n.split("@", 1)[1] if "@" in n else None, final=True)
+                              if rc == 0 and (res / n).is_dir() else
+                              {"guard_pass": False, "primary_metric": None,
+                               "guard_reason": f"Crashed: {log[-200:]}" if rc else "Case directory missing"} for n in names}
+                if rc == 0:
+                    tmp = res.parent / "done.tmp"
+                    tmp.write_text(json.dumps({"key": key, "scores": scores[sd]}, ensure_ascii=False))
+                    tmp.replace(res.parent / "done.json")
+            for n in names:
+                per[n] = [scores[sd][n] for sd in seeds]
     finally:
         val.rename(fin)
         park.rename(val)
@@ -2446,7 +2475,7 @@ def phase_confirm_b():
     ok = {k: all(x.get("guard_pass") for x in v) and len(vals[k]) == len(v) for k, v in runs.items()}
     out = {"original_commit": start, "final_commit": best, "rounds": rounds, "original_median": med["original"],
            "final_median": med["final"], "delta_pct": pct(med["final"], med["original"]), "final_guard_pass": ok["final"],
-           "values": vals}
+           "values": vals, "case_gain": case_gains(runs["final"], runs["original"])}
     (MAIN / "B_confirm.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
     m = CONTRACT.get("metric", "metric")
     (MAIN / "B_confirm.md").write_text(
@@ -2454,7 +2483,10 @@ def phase_confirm_b():
         f"| Code | Commit | {m} Median | Samples | Guard |\n|---|---|---|---|---|\n"
         + "".join(f"| {name} | {c[:9]} | {med[k]} | {nums(runs[k])} | {ok[k]} |\n"
                   for name, k, c in (("Original", "original", start), ("Final", "final", best)))
-        + f"\nImprovement (positive = better): {out['delta_pct']}%\n")
+        + f"\nImprovement (positive = better): {out['delta_pct']}%\n"
+        + ("\n| Case | Improvement % (positive = better) | Every round |\n|---|---|---|\n" + "".join(
+            f"| {k} | {g['gain_pct']:+.2f} | {'better' if g['all_better'] else 'WORSE' if g['all_worse'] else 'mixed'} |\n"
+            for k, g in out["case_gain"].items()) if out["case_gain"] else ""))
 
 
 # ---- Phase 4 트랙 C: 증명 ↔ 반박·반례 탐색을 라운드로 반복
@@ -2495,6 +2527,12 @@ def summary_of(text):
     return "\n".join(ln for ln in m[1].strip().splitlines() if not ln.lstrip().startswith("{")).strip() if m else None
 
 
+def _c_sound(v):
+    # 증명이 틀리지 않았는가: 논리 오류와 반례가 없고 실제로 시험했다
+    return bool(v["logic_sound"]) and not v.get("fatal_flaws") and _is_int(v["counterexamples_found"]) \
+        and v["counterexamples_found"] == 0 and _is_int(v["tested_cases"]) and v["tested_cases"] > 0
+
+
 def phase_track_c():
     st = STAGES["phase4_track_c"]
     C = STATE.setdefault("track_C", {"round": 0, "verdict": None})
@@ -2518,17 +2556,16 @@ def phase_track_c():
         (MAIN / f"round_{n}_verdict.json").write_text(json.dumps(v, ensure_ascii=False, indent=2))
         C["verdict"], C["round"] = v, n
         save_state()
-        ce_ok = _is_int(v["counterexamples_found"]) and v["counterexamples_found"] == 0
-        tc_ok = _is_int(v["tested_cases"]) and v["tested_cases"] > 0
-        if v["logic_sound"] and not v.get("fatal_flaws") and ce_ok and tc_ok \
-                and v["scope_realistic"] and v["non_trivial"] and v["tightness_ok"] and not v["coverage_missing"]:
+        if _c_sound(v) and v["scope_realistic"] and v["non_trivial"] and v["tightness_ok"] and not v["coverage_missing"]:
             return
-    v = C["verdict"]
-    ce_ok = _is_int(v["counterexamples_found"]) and v["counterexamples_found"] == 0
-    tc_ok = _is_int(v["tested_cases"]) and v["tested_cases"] > 0
-    if not v["logic_sound"] or v.get("fatal_flaws") or not ce_ok or not tc_ok:
-        raise Stop(f"Track C rejected: logic flaw or numerical counterexample\n{json.dumps(v, ensure_ascii=False)}")
-    last = MAIN / f"C_round_{C['round']:02d}"
+    vs = {n: json.loads((MAIN / f"round_{n}_verdict.json").read_text()) for n in range(1, C["round"] + 1)}
+    sound = [n for n, x in vs.items() if _c_sound(x)]
+    if not sound:
+        raise Stop(f"Track C rejected: logic flaw or numerical counterexample\n{json.dumps(C['verdict'], ensure_ascii=False)}")
+    n = C["adopted"] = sound[-1]
+    save_state()
+    v, last = vs[n], MAIN / f"C_round_{n:02d}"
+    older = f" Using the round {n} proof; the later round(s) had a logic flaw or counterexample." if n < C["round"] else ""
     names = {"extreme": "extreme", "singular": "singular", "equality": "equality", "typical": "typical"}
     cat, miss = v.get("by_category") or {}, v.get("coverage_missing") or []
     ok = lambda k: "PASS" if v.get(k) else "FAIL"
@@ -2539,10 +2576,10 @@ def phase_track_c():
              f"- Bound tightness: {ok('tightness_ok')}",
              "- Probe coverage: " + ("PASS" if not miss else "missing " + ", ".join(names.get(c, c) for c in miss))]
     proof, ref = read(last / "proof.md"), read(last / "refute.md")
-    say(f"[{RUN_ID}] Track C: logic and numerical probes passed, but some secondary checks failed.\n\n**Verdict**\n" + "\n".join(lines)
+    say(f"[{RUN_ID}] Track C: logic and numerical probes passed, but some secondary checks failed.{older}\n\n**Verdict**\n" + "\n".join(lines)
         + f"\n\n**Proof summary**\n{summary_of(proof) or proof[:800]}"
         + f"\n\n**Refutation summary**\n{summary_of(ref) or ref[-800:]}\n\nFull files: {last}/proof.md, refute.md",
-        f"[{RUN_ID}] Track C: logic and numerical probes passed, but some secondary checks failed. Answer in tmux.\n" + "\n".join(lines))
+        f"[{RUN_ID}] Track C: logic and numerical probes passed, but some secondary checks failed.{older} Answer in tmux.\n" + "\n".join(lines))
     if ask("Enter: proceed to Phase 5 audit | q: discard and stop > ", ("", "y", "q")).lower() == "q":
         raise Stop("Track C result discarded by user", by_user=True)
 
@@ -2599,6 +2636,9 @@ def phase_audit():
     st = STAGES["phase5_audit"]
     files = _prioritized_files()
     verdicts = "\n".join(f"{p.name}: {p.read_text()}" for p in sorted(MAIN.glob("round_*_verdict.json"))) or "없음"
+    adopted = (STATE.get("track_C") or {}).get("adopted")
+    if adopted:
+        verdicts += f"\n최종 결과로 쓰는 증명: 라운드 {adopted} (04_main/C_round_{adopted:02d}/proof.md). 다른 라운드의 증명은 결론에 쓰지 않는다"
     final = "\n\n".join(read(MAIN / f) for f in ("final_test.md", "B_confirm.md", "reproduction.md",
                                                  "questions_for_authors.md") if (MAIN / f).exists()) or "없음"
     pilot_caveats = read(OUT / "03_pilot" / "pilot_caveats.md") or read(OUT / "03_pilot" / "scoring_explained.md") or "없음"
@@ -2616,10 +2656,10 @@ def phase_audit():
         labels = ", ".join(f"auditor_{i:02d}={_fmt_model(m, s, with_effort=False)}"
                            for i, (s, m) in enumerate(zip(st["auditors"], aud_metas), 1))
         ind_warns.append(f"Audit independence degraded: quota fallback caused multiple auditors to run on the same {UNIT} ({labels})")
-    overlap = MAIN_KINS & set(actual_kins)
+    overlap = _main_kins() & set(actual_kins)
     if overlap:
         ov_str = ", ".join("/".join(k) if SOLO else k for k in sorted(overlap))
-        ind_warns.append(f"Audit independence degraded: quota fallback caused an auditor to share {UNIT} with the main-loop model ({ov_str})")
+        ind_warns.append(f"Audit independence degraded: quota fallback caused an auditor to share {UNIT} with a main-loop model ({ov_str})")
     if "A" in TRACKS and (MAIN / "mid_review.json").exists():
         try:
             mr_dir = json.loads((MAIN / "mid_review.json").read_text()).get("director")

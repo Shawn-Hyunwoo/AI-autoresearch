@@ -142,7 +142,7 @@ def judge_b(cand, best, metric):
     # 라운드별 경우 값(dict의 목록)으로 트랙 B 판정을 돌린다. 작을수록 좋은 지표
     with tempfile.TemporaryDirectory() as d:
         rows = lambda rs: [{"guard_pass": True, "primary_metric": metric(r), "cases": r} for r in rs]
-        ns = load("attempt_b", "nums", "pct", "CASE_GAIN_PCT", DIRECTION="lower_is_better", EVAL=Path("."), BUDGET={"bench_rounds": 3},
+        ns = load("attempt_b", "case_gains", "nums", "pct", "CASE_GAIN_PCT", DIRECTION="lower_is_better", EVAL=Path("."), BUDGET={"bench_rounds": 3},
                   STATE={"best_commit": "x"}, git=lambda *a: "", run_case=lambda *a: {"status": "ok", "guard_pass": True},
                   bench_pair=lambda *a: {"cand": rows(cand), "best": rows(best)})
         return ns["attempt_b"](Path(d))
@@ -224,6 +224,85 @@ def test_track_c_hunter(tmp):
             f"import json, sys\nprint(json.dumps({{'tested_cases': 9, 'counterexamples_found': {n}}}))\nsys.exit(1)\n")
         assert ns["run_hunter"](tmp)["counterexamples_found"] == want
     assert seen == [1800, 1800]
+
+
+def test_json_array_is_retried():
+    # 객체 대신 배열로 답하면 AttributeError로 죽지 않고 형식을 고쳐 다시 내라고 요청한다
+    replies = iter(['```json\n[{"id": "C1"}]\n```', '{"claims": [{"id": "C1"}]}'])
+    ns = load("agent_json", "block_json", "parse_claims", agent=lambda *a, **k: next(replies), prompt=lambda *a, **k: "")
+    assert ns["agent_json"]("k", {}, "b", "x.md", "readonly", ns["parse_claims"], "")[1] == {"claims": [{"id": "C1"}]}
+
+
+def test_main_kins_uses_actual_models():
+    ns = load("_main_kins", MAIN_KINS={"claude"}, kin=lambda m: m["provider"], STATE={"actual_models": {
+        "04_main_A_iter_02_agent": {"provider": "codex"}, "04_main_A_iter_02_unstuck": {"provider": "agy"}, "05_audit_auditor_01": {"provider": "agy"}}})
+    assert ns["_main_kins"]() == {"claude", "codex"}
+
+
+def test_track_b_confirm_cases(tmp):
+    rows = lambda a, b: [{"guard_pass": True, "primary_metric": 1.0 + i / 100, "cases": {"x": a + i / 10, "y": b + i / 10}} for i in range(4)]
+    ns = load("phase_confirm_b", "case_gains", "nums", "pct", DIRECTION="lower_is_better", MAIN=tmp, CONTRACT={}, BUDGET={"bench_rounds": 2},
+              STATE={"track_B": {"start_commit": "a"}, "best_commit": "b"},
+              bench_pair=lambda *a: {"original": rows(10, 10), "final": rows(5, 11)})
+    ns["phase_confirm_b"]()
+    md = (tmp / "B_confirm.md").read_text()
+    assert re.search(r"\| x \| \+\d+\.\d+ \| better \|", md) and re.search(r"\| y \| -\d+\.\d+ \| WORSE \|", md), md
+
+
+def test_final_test_resume(tmp):
+    # 죽은 시드는 한 번 더 돌리고, 채점 도중 끊긴 뒤 재개하면 끝난 시드는 다시 돌리지 않는다. 입력은 늘 제자리로 돌아온다
+    ev, hid, main = tmp / "eval", tmp / "hidden", tmp / "04_main"
+    (ev / "inputs").mkdir(parents=True), (hid / "final/inputs").mkdir(parents=True), main.mkdir()
+    (ev / "inputs/which").write_text("val"), (hid / "final/inputs/which").write_text("final")
+    ran, stop = [], {1002}
+
+    def run_once(script, res, seed=0, extra=None):
+        assert (ev / "inputs/which").read_text() == "final"
+        ran.append(seed)
+        if seed in stop:
+            raise KeyboardInterrupt
+        if ran.count(seed) == 1 and seed == 1001:
+            return 1, "out of memory", None
+        (res / "new").mkdir(parents=True, exist_ok=True)
+        return 0, "", 1.0
+
+    ns = load("phase_final_test_a", "summarize", "nums", "_extract_secondary", "SCORE_RESERVED", EVAL=ev, HIDDEN=hid, MAIN=main, OUT=tmp,
+              STATE={"best_commit": "c", "track_A": {"cases": {"new": {"attempt": "A1", "commit": "c", "primary_metric": 1.0}}}},
+              BUDGET={"seeds": 3}, SEED_PAR=False, BRANCH="b", CONTRACT={}, git=lambda *a: "", verify_locks=lambda: None, run_once=run_once,
+              score=lambda res, wall, regime=None, final=False: {"guard_pass": True, "primary_metric": float(res.parts[-3].split("_")[1])},
+              read=lambda p, default="": Path(p).read_text() if Path(p).exists() else default,
+              _paired_vs_baselines=lambda *a: [], _paired_table=lambda r: "", _case_descriptions=dict, _case_label=lambda k, d: "")
+    try:
+        ns["phase_final_test_a"]()
+        raise AssertionError("not interrupted")
+    except KeyboardInterrupt:
+        pass
+    assert ran == [1000, 1001, 1001, 1002] and (ev / "inputs/which").read_text() == "val", ran
+    ran.clear(), stop.clear()
+    ns["phase_final_test_a"]()
+    r = json.loads((main / "final_test.json").read_text())["new"]
+    assert ran == [1002] and r["guard_pass"] and r["primary_metric"] == 1001.0 and (ev / "inputs/which").read_text() == "val", (ran, r)
+
+
+def test_track_c_uses_earlier_sound_proof(tmp):
+    good = {"logic_sound": True, "fatal_flaws": [], "counterexamples_found": 0, "tested_cases": 9, "scope_realistic": True,
+            "non_trivial": True, "tightness_ok": False, "coverage_missing": []}
+    bad, said = {**good, "logic_sound": False}, []
+
+    class Stop(Exception):
+        pass
+
+    for first, ok in ((good, True), (bad, False)):
+        for n, v in ((1, first), (2, bad)):
+            (tmp / f"round_{n}_verdict.json").write_text(json.dumps(v))
+        ns = load("phase_track_c", "_c_sound", "_is_int", "summary_of", STAGES={"phase4_track_c": {}}, BUDGET={"max_debate_rounds": 2}, MAIN=tmp,
+                  STATE={"track_C": {"round": 2, "verdict": bad}}, save_state=lambda: None, read=lambda *a: "", RUN_ID="t",
+                  say=lambda *a: said.append(a[0]), ask=lambda *a: "", Stop=Stop)
+        try:
+            ns["phase_track_c"]()
+            assert ok and ns["STATE"]["track_C"]["adopted"] == 1 and "C_round_01" in said[-1] and "round 1 proof" in said[-1], said
+        except Stop:
+            assert not ok
 
 
 if __name__ == "__main__":
